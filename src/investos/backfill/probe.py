@@ -17,7 +17,7 @@ from typing import Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from investos.acquire.base import TransportError
-from investos.backfill.endpoints import (Endpoint, anchor_full, build_url, has_time, parse_day)
+from investos.backfill.endpoints import (MIN_START, Endpoint, anchor_full, build_url, has_time, parse_day)
 from investos.backfill.ledger import ledger_dir
 from investos.core.config import Config
 
@@ -51,6 +51,10 @@ class _Stop(Exception):
     """This endpoint cannot be measured further: needs_review with the reason."""
 
 
+class _NoRecentRows(_Stop):
+    """The recent windows hold no rows: the era of this endpoint may have ended (F1d)."""
+
+
 @dataclass(frozen=True)
 class ProbeResult:
     endpoint_id: str
@@ -73,10 +77,12 @@ class ProbeResult:
     rows_per_day: float | None = None
     depth: int | None = None
     symbol_source: str = ""
+    last_date_with_data: date | None = None
 
     def to_json(self) -> dict:
         d = asdict(self)
         d["earliest_date"] = self.earliest_date.isoformat()
+        d["last_date_with_data"] = None if self.last_date_with_data is None else self.last_date_with_data.isoformat()
         d["reasons"] = list(self.reasons)
         return d
 
@@ -94,7 +100,8 @@ def _from_json(d: Mapping) -> ProbeResult:
             max_window_days=int(d["max_window_days"]), earliest_date=date.fromisoformat(d["earliest_date"]),
             time_of_day=d["time_of_day"], undercount=bool(d["undercount"]), mode=d["mode"], status=d["status"],
             reasons=tuple(d["reasons"]), rows_per_day=d.get("rows_per_day"), depth=d.get("depth"),
-            symbol_source=d.get("symbol_source", ""))
+            symbol_source=d.get("symbol_source", ""),
+            last_date_with_data=date.fromisoformat(d["last_date_with_data"]) if d.get("last_date_with_data") else None)
     except (KeyError, TypeError, ValueError) as e:
         raise ProbeError(f"probe.json entry is malformed: {type(e).__name__}: {e}") from None
 
@@ -243,6 +250,9 @@ class _Probe:
         self.ep, self.browser, self.clock, self.today = ep, browser, clock, now_ist
         self.store, self.out, self.symbols = store, report, list(symbols or [])
         self.hostname, self.on_block, self.run_id, self.limit = hostname, on_block, run_id, max_requests
+        if ep.end_date is not None:                          # F1e: "recent" is relative to the end of the era
+            self.today = min(now_ist, ep.end_date + timedelta(days=3))
+        self.last_date: date | None = None
         self.origin = getattr(browser, "api_origin", None) or DEFAULT_API_ORIGIN
         self.api_origin = self.origin
         self.n = 0
@@ -347,7 +357,7 @@ class _Probe:
                             f"{bd} in the window starting on it")
             self.findings["reference_day"] = d.isoformat()
             return d
-        raise _Stop("no rows in the recent windows: no data to measure")
+        raise _NoRecentRows("no rows in the recent windows: no data to measure")
 
     def _anchor(self) -> None:
         if not self.anchored:
@@ -427,8 +437,10 @@ class _Probe:
         first = s0
         if self.has_rows(s0):
             first = s0
-            for k in range(1, 26):
+            for k in range(1, 40):
                 c = _add_years(s0, -k)
+                if c < MIN_START:
+                    break
                 if self.has_rows(c):
                     first = c
                 else:
@@ -480,11 +492,49 @@ class _Probe:
         """One window a month before and the week right before the earliest date must both be empty."""
         for gap in (37, 7):
             s = earliest - timedelta(days=gap)
-            if s < date(2000, 1, 1):
+            if s < MIN_START:
                 return
             if self.get(s, s + timedelta(days=6)).n > 0:
                 self.reasons.append(f"earliest date not confirmed: rows exist before {earliest}")
                 return
+
+    # ---- (e2) last date with data (F1d), the mirror of earliest
+    def last_date_with_data(self) -> date:
+        """For a row without end_date whose recent windows are empty: the last day of the latest 7-day window with rows
+        (the true last day L satisfies L <= value <= L + 6). Year steps from start_date, then months, then weeks."""
+        s0, lo, hi = self.ep.start_date, None, None
+        for k in range(0, 100):
+            c = _add_years(s0, k)
+            if c > self.today:
+                break
+            if self.has_rows(c):
+                lo = c
+            elif lo is not None:
+                hi = c
+                break
+        if lo is None:
+            raise _Stop("no data found in any year step from start_date: last date unknown")
+        chunks = _month_chunks(lo, (hi if hi is not None else self.today) - _ONE_DAY)
+        a, b = 0, len(chunks) - 1
+        while a < b:
+            mid = (a + b + 1) // 2
+            if self.get(*chunks[mid]).n > 0:
+                a = mid
+            else:
+                b = mid - 1
+        ca, cb = chunks[a]
+        weeks, s = [], ca
+        while s <= cb:
+            weeks.append((s, min(s + timedelta(days=6), cb)))
+            s += timedelta(days=7)
+        a, b = 0, len(weeks) - 1
+        while a < b:
+            mid = (a + b + 1) // 2
+            if self.get(*weeks[mid]).n > 0:
+                a = mid
+            else:
+                b = mid - 1
+        return weeks[a][1]
 
     # ---- (f) time of day
     def _kind(self, got: _Got) -> str | None:
@@ -597,6 +647,13 @@ class _Probe:
                                 rpd=f["rows_per_day"], cap=f["row_cap"], under=f["undercount"])
         except _Stop as e:
             self.reasons.append(str(e))
+            if isinstance(e, _NoRecentRows) and ep.end_date is None:
+                try:
+                    self.last_date = self.last_date_with_data()
+                    self.reasons.append(f"no data after {self.last_date.isoformat()}: set end_date in the table "
+                                        "(a human step) and add the endpoint of the new era")
+                except _Stop as e2:
+                    self.reasons.append(str(e2))
             return self._result(mode, depth, symbol_source, earliest=ep.start_date, tod="", window=ep.max_window_days,
                                 rpd=None, cap=self.findings.get("row_cap"), under=bool(self.findings.get("undercount")))
 
@@ -608,7 +665,8 @@ class _Probe:
             api_origin=self.api_origin, rows_path=self.rows_path, date_field=self.date_field,
             date_format=self.ep.date_format, to_inclusive=self.incl, row_cap=cap, max_safe_rows=self.max_n,
             max_window_days=int(window), earliest_date=earliest, time_of_day=tod, undercount=under, mode=mode,
-            status=status, reasons=tuple(self.reasons), rows_per_day=rpd, depth=depth, symbol_source=symbol_source)
+            status=status, reasons=tuple(self.reasons), rows_per_day=rpd, depth=depth, symbol_source=symbol_source,
+            last_date_with_data=self.last_date)
 
 
 def probe_endpoint(ep: Endpoint, browser, *, clock: Callable[[], datetime], now_ist: date, store, report: list,
@@ -642,7 +700,7 @@ def _result_lines(r: ProbeResult, p: _Probe) -> list[str]:
             ("date_format", r.date_format), ("to_inclusive", r.to_inclusive), ("row_cap", r.row_cap),
             ("max_safe_rows", r.max_safe_rows), ("max_window_days", r.max_window_days),
             ("rows_per_day", r.rows_per_day), ("earliest_date", r.earliest_date), ("time_of_day", r.time_of_day),
-            ("undercount", r.undercount), ("mode", r.mode or "-"), ("depth", r.depth), ("status", r.status)]
+            ("last_date_with_data", r.last_date_with_data), ("undercount", r.undercount), ("mode", r.mode or "-"), ("depth", r.depth), ("status", r.status)]
     out = ["", "| measurement | value |", "|---|---|"] + [f"| {k} | {v} |" for k, v in rows]
     out += ["", "decision: " + ("confirmed" if r.status == "confirmed" else "needs_review: " + "; ".join(r.reasons)),
             "", "raw manifest keys (source backfill_probe):"] + p.req_lines + [""]

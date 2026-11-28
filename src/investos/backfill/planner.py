@@ -81,7 +81,7 @@ def plan_windows(ep: Endpoint, probe, end: date, *, calendar=None, done: Iterabl
     """``end`` is today: the plan stops at the last completed IST day (end - 1). Windows in ``done`` keep their borders;
     only the uncovered dates get new windows (R6)."""
     first = max(ep.start_date, probe.earliest_date)
-    last = end - _ONE_DAY
+    last = end - _ONE_DAY if ep.end_date is None else min(end - _ONE_DAY, ep.end_date)
     if first > last:
         return []
     if getattr(probe, "mode", "") == "per_company":

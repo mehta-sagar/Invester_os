@@ -69,7 +69,10 @@ def build_status(cfg: Config, endpoints: Mapping[str, Endpoint], now: datetime, 
                     "splits": sv.splits, "unsplittable": sv.unsplittable, "failed": sv.failed,
                     "last_error": None if sv.last_error is None else
                     {"date": _ist_day(sv.last_error[0]), "ts": sv.last_error[0], "reason": sv.last_error[1]},
-                    "pending": len(sv.pending)}
+                    "pending": len(sv.pending), "max_window_rows": sv.max_rows,
+                    "end_date": None if ep.end_date is None else ep.end_date.isoformat(),
+                    "last_date_with_data": None if probe is None or probe.last_date_with_data is None
+                    else probe.last_date_with_data.isoformat()}
     total_requests = _total_requests(cfg)
     done_all = sum(v["done"] for v in out.values())
     avg = total_requests / done_all if total_requests and done_all else None
@@ -96,7 +99,8 @@ def format_status(st: dict) -> str:
     for eid, v in st["endpoints"].items():
         err = "-" if v["last_error"] is None else f"{v['last_error']['date']} {v['last_error']['reason']}"
         lines.append(f"{eid:<18} {v['probe']:<12} {v['done']}/{v['total']} windows  rows {v['rows']}  "
-                     f"splits {v['splits']}  unsplittable {v['unsplittable']}  failed {v['failed']}  "
+                     + (f"end {v['end_date']}  " if v["end_date"] else "")
+                     + f"splits {v['splits']}  unsplittable {v['unsplittable']}  failed {v['failed']}  "
                      f"last error {err}  ETA {v['eta']}")
     lines.append(f"sum: {st['windows_done']}/{st['windows_total']} windows, {st['rows']} rows; night {st['night']} "
                  f"counter {st['night_counter']}/{st['night_budget']}; next window {st['next_window']}")

@@ -97,6 +97,7 @@ class RunGate:
         self.limit = 0
         self.max_requests: int | None = None
         self.count_run = 0
+        self.anchors = 0                                       # anchors made over the life of the gate (F3)
         self.expected_origin: str | None = None
 
     def begin(self, night: str, limit: int, max_requests: int | None = None) -> None:
@@ -142,6 +143,7 @@ class _GatedSession:
     def goto_anchor(self, url: str, timeout_s: float) -> AnchorResult:
         self._gate.hit()
         res = self._inner.goto_anchor(url, timeout_s)
+        self._gate.anchors += 1
         want = self._gate.expected_origin
         if want and res.status not in _BLOCK and _origin(res.final_url) != want:
             raise RunStop("error", f"origin changed: {want} -> {_origin(res.final_url) or 'unknown'}")
@@ -236,6 +238,7 @@ class Survey:
     total: int = 0
     done: int = 0
     rows: int = 0
+    max_rows: int = 0
     splits: int = 0
     unsplittable: int = 0
     failed: int = 0
@@ -275,6 +278,7 @@ def survey(plan: Sequence[WindowKey], ledger: WindowLedger, night: str, hold: fr
             sv.total += 1
             sv.done += 1
             sv.rows += o["rows"]
+            sv.max_rows = max(sv.max_rows, o["rows"])
             return
         if ev in ("split", "superseded") and k.days >= 2:
             for c in split(k):
@@ -307,6 +311,8 @@ class RunBrowser:
         self._t, self._wall, self._on_gap = transport, wall, on_gap
         self._last: float | None = None
         self.anchor: str | None = None
+        self._mark = 0                                       # gate.anchors at the last data response (F3)
+        self._first = False                                  # the last response was the first after an anchor
         self._log = log.get_logger("backfill.run")
 
     def fetch(self, url: str):
@@ -317,12 +323,25 @@ class RunBrowser:
             if self.anchor:
                 self._t.set_anchor(self.anchor)              # the page may have lost its session
         self._last = now
+        resp = self._get(url)
+        if resp.status in (401, 403) and not self._first and self.anchor:
+            # F3: the page may have lost its session mid-night: re-anchor once and fetch the same URL again; the
+            # collector only sees the second response. A 401/403 right after an anchor is a block (nothing to refresh).
+            self._log.warning("anchor_refresh", status=resp.status)
+            self._t.set_anchor(self.anchor)
+            resp = self._get(url)
+        return resp
+
+    def _get(self, url: str):
         try:
-            return self._t.fetch(url)
+            resp = self._t.fetch(url)
         except TransportError as e:
             if "profile busy" in str(e):
                 raise RunStop("error", "profile busy: another process holds the backfill Chrome profile") from None
             raise
+        anchors = self._t.gate.anchors
+        self._first, self._mark = anchors != self._mark, anchors
+        return resp
 
     def close(self) -> None:
         self._t.close()
@@ -593,6 +612,7 @@ class _Run:
                     url = anchor_full(ep)
                     self.browser.set_anchor(url)
                     self.rb.anchor, self.gate.expected_origin, anchored = url, probe.api_origin, True
+                n_req, n_lines = self.gate.count_run, len(ledger.lines())
                 outs, reasons = self._collect(ep, probe, ledger, batch)
                 if not outs:
                     per.update(status="error", reason="no request was made (access state or daily cap)")
@@ -613,6 +633,9 @@ class _Run:
                         hold.add(w)
                         streak = streak + 1 if kind == "nonjson" else 0
                         storage = detail if kind == "storage" else storage
+                if self.gate.count_run == n_req and len(ledger.lines()) == n_lines:
+                    per.update(status="error", reason="no progress: a batch made no request and wrote no ledger line")
+                    return
                 if blocked:
                     self._block(ep, probe, ledger, *blocked)
                 if storage:
@@ -652,7 +675,7 @@ class _Run:
             now = self.clock()
             for ep in ordered(eps):
                 probe = load_probe(self.cfg, ep)
-                why = unusable_reason(probe, now)
+                why = unusable_reason(probe, now) if ep.requestable else "refused: no api_path (endpoint not identified)"
                 halted = AccessState(self.cfg, ep.source, clock=self.clock).status(sorted(NSE_HOSTS)[0]).halted \
                     if not why else False
                 if why or halted:
@@ -691,8 +714,9 @@ class _Run:
         for v in self.res.per_endpoint.values():
             if v["status"] == "pending":
                 v.update(status="not_run", reason=reason)
-        if self.res.requests:
-            _touch(state_dir(self.cfg) / f"ran.{self.night}")
+        if self.res.requests and status in ("complete", "incomplete", "budget", "window_closed") and not any(
+                v["status"] in ("stopped", "error") for v in self.res.per_endpoint.values()):
+            _touch(state_dir(self.cfg) / f"ran.{self.night}")                  # F6: only a clean night lifts the ramp
         if status != "blocked" and self.res.requests:
             r = self.res
             self._notify("Invest OS: backfill night", f"{r.requests} requests, {r.windows_done} windows, "
@@ -747,6 +771,9 @@ def run_probe(cfg: Config, *, browser, manifest, clock=None, sleeper=None, notif
             r._notify(BLOCK_TITLE, f"{host} {code}; backfill stopped for the IST day")
 
         for ep in eps.values():
+            if not ep.requestable:
+                r.res.per_endpoint[ep.endpoint_id] = {"status": "skipped", "reason": "no api_path: nothing to request"}
+                continue
             r.current = ep.endpoint_id
             result = probe_endpoint(ep, browser, clock=r.clock, now_ist=r.ist.date(), store=manifest, report=lines,
                                     symbols=syms, hostname=hostname, on_block=on_block, run_id=r.run_id,

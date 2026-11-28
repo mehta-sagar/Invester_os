@@ -16,6 +16,7 @@ from investos.backfill.planner import symbol_parts
 __all__ = ["BackfillCollector", "make_collector_class", "rows_of", "NOT_JSON"]
 
 NOT_JSON = "not json rows"
+ROUND_COUNTS = frozenset({100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000})     # F4: suspicious without a probed cap
 
 
 def rows_of(body: bytes, rows_path: str) -> list:
@@ -60,6 +61,10 @@ class BackfillCollector(Collector):
             rows = rows_of(resp.body, p.rows_path)
         except ValueError as e:
             return BodyVerdict(Outcome.UNREADABLE, str(e))
+        # F4: with no probed cap, a round count of 100 or more is read as a silent truncation: the base then treats the
+        # window as at its page limit (split, or unsplittable at one day). The limit is set per window.
+        n = len(rows)
+        self.page_limit = n if p.row_cap is None and n >= 100 and n in ROUND_COUNTS else type(self).page_limit
         if not rows:
             return BodyVerdict(Outcome.FETCHED_EMPTY, record_count=0)
         if p.date_field and p.mode != "per_company":
