@@ -17,9 +17,9 @@ def err(path):
 
 
 # ------------------------------------------------------------------ A1 the shipped table
-def test_A1_shipped_table_has_the_eight_catalogue_endpoints_all_to_probe():
-    eps = load(SHIPPED_TABLE)
-    assert sorted(eps) == sorted(IDS)
+def test_A1_shipped_table_has_the_catalogue_endpoints_and_the_two_era_rows_all_to_probe():
+    eps = load(SHIPPED_TABLE)                                   # S1-T8F F1g: eight catalogue rows + pit_gg + results_integrated
+    assert sorted(eps) == sorted(IDS + ["pit_gg", "results_integrated"])
     assert all(e.status == "to_probe" for e in eps.values())
     assert all(e.known_at_rule.strip() for e in eps.values())
 
@@ -32,7 +32,8 @@ def test_A1_shipped_table_header_is_exact_and_lf_only():
 
 def test_A1_shipped_table_paths_are_on_the_pages_own_origin_with_known_hosts_only():
     for e in load(SHIPPED_TABLE).values():
-        assert e.api_path.startswith("/") and "://" not in e.api_path
+        assert (e.api_path == "" and e.status in ("to_probe", "disabled")) or e.api_path.startswith("/")
+        assert "://" not in e.api_path
         assert e.page_url.startswith("/") or e.page_url.startswith("https://www.nseindia.com/")
         assert e.anchor_url.startswith("/") or e.anchor_url.startswith("https://www.nseindia.com/")
         assert "robots.txt" not in e.anchor_url
@@ -45,7 +46,7 @@ def test_A1_row_hash_is_stable_and_changes_with_any_one_cell(tmp_path):
     changed = {"page_url": "/page/other", "anchor_url": "/page/other", "api_path": "/api/x?from_date={from}&to_date={to}",
                "params": "from={from}&to={to}", "date_format": "YYYY-MM-DD", "to_inclusive": "yes",
                "max_window_days": "2", "row_cap": "70", "rows_path": "data", "date_field": "dt",
-               "start_date": "2026-11-02", "time_of_day": "all", "known_at_rule": "other", "status": "probed",
+               "start_date": "2026-11-02", "end_date": "2026-11-27", "time_of_day": "all", "known_at_rule": "other", "status": "probed",
                "notes": "n"}
     assert set(changed) == set(COLS) - {"endpoint_id"}
     hashes = {e1.row_hash()}
@@ -82,7 +83,7 @@ PLANTS = {
     "scheme_in_api_path": lambda: dict(rows=[table_row("a", api_path="https://www.nseindia.in/api/a?x={from}")]),
     "foreign_host_in_anchor": lambda: dict(rows=[table_row("a", anchor_url="https://example.com/x")]),
     "nse_in_host_for_anchor": lambda: dict(rows=[table_row("a", anchor_url="https://www.nseindia.in/x")]),
-    "start_date_1999": lambda: dict(rows=[table_row("a", start_date="1999-12-31")]),
+    "start_date_before_1990": lambda: dict(rows=[table_row("a", start_date="1989-12-31")]),
     "unknown_placeholder": lambda: dict(rows=[table_row("a", params="{foo}")]),
     "bad_id": lambda: dict(rows=[table_row("A-b")]),
     "id_too_long": lambda: dict(rows=[table_row("a" * 32)]),

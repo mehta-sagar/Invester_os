@@ -413,7 +413,7 @@ def test_S1_night_one_spends_the_first_ramp_step_and_a_clean_night_two_spends_th
 def test_S1_a_block_on_night_one_keeps_the_low_step_for_every_later_night(tmp_path):
     e = many(tmp_path)
     e.set_bf(ramp=(40, 80))
-    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n == 10 else None
+    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n in (10, 11) else None
     r1 = e.run()
     assert r1.status == "blocked" and r1.requests < 40
     e.driver.fetch_hook = None

@@ -1,0 +1,5 @@
+# Checkpoint S1-T8F-TESTS (28 Nov 2026)
+Done: spec addendum (F1-F9) in `specs/collect_backfill.md`; red tests in `tests/unit/acquire/test_backfill_fix_round.py` (70 items); helper/header change and 8 older tests adjusted; hang guard in `tests/unit/acquire/conftest.py`; `reports/S1-T8F/RED_TESTS.md` (counts, changed tests, mutation notes).
+Reference fix (not committed): `/home/claude/scratch/S1-T8F-ref`, full suite 2851 passed / 8 skipped; `/home/claude/scratch/mut.py` reruns the mutation checks.
+Next: Builder implements F1-F9 (src, `config/backfill_endpoints.csv` with the `end_date` column, `pit_gg`, `results_integrated`, corporate_actions 1995-01-01) until the suite is green.
+Decisions the Builder should know: F3 refresh lives in the `RunBrowser` fetch path (the base only sees the retry's response; a 401/403 on the first data response after an anchor is a block at once); F4 needs a per-window page limit because `check_body` cannot return `incomplete` (the reference sets `self.page_limit` inside `check_body`).

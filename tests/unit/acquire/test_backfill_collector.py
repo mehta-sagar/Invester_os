@@ -267,7 +267,7 @@ def test_A15_a_window_at_or_over_the_cap_is_incomplete_and_nothing_is_stored(tmp
 
 
 def test_A15_without_a_cap_a_big_window_is_stored(e):
-    c, _ = serve(e, body(rows(500)))
+    c, _ = serve(e, body(rows(501)))                    # S1-T8F F4: a round count (500) is no longer trusted without a cap
     assert run(c, [win()]).outcomes["announcements/2016-03-07_2016-03-13"].value == "fetched"
 
 

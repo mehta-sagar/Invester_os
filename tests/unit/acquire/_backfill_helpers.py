@@ -31,7 +31,7 @@ IDS = ["announcements", "pit", "corporate_actions", "shareholding", "bulk_deals"
 CORE_IDS = ["announcements", "pit", "corporate_actions", "bulk_deals", "block_deals"]
 RUN_ORDER = CORE_IDS + ["shareholding", "board_meetings", "results"]       # Sagar's answer 2: core first
 HEADER = ("endpoint_id,page_url,anchor_url,api_path,params,date_format,to_inclusive,max_window_days,row_cap,"
-          "rows_path,date_field,start_date,time_of_day,known_at_rule,status,notes")
+          "rows_path,date_field,start_date,end_date,time_of_day,known_at_rule,status,notes")
 COLS = HEADER.split(",")
 SHIPPED_TABLE = REPO / "config" / "backfill_endpoints.csv"
 EXAMPLE_TOML = REPO / "config" / "investos.example.toml"
@@ -50,7 +50,7 @@ def table_row(eid: str, **over) -> dict:
     d = {"endpoint_id": eid, "page_url": f"/page/{eid}", "anchor_url": f"/page/{eid}",
          "api_path": f"/api/{eid}?from_date={{from}}&to_date={{to}}", "params": "from_date={from}&to_date={to}",
          "date_format": "DD-MM-YYYY", "to_inclusive": "", "max_window_days": "1", "row_cap": "", "rows_path": "",
-         "date_field": "an_dt", "start_date": "2026-11-01", "time_of_day": "", "known_at_rule": "end of IST day",
+         "date_field": "an_dt", "start_date": "2026-11-01", "end_date": "", "time_of_day": "", "known_at_rule": "end of IST day",
          "status": "to_probe", "notes": ""}
     d.update({k: str(v) for k, v in over.items()})
     return d
@@ -88,6 +88,7 @@ class EpData:
         self.density = lambda d: 5                  # rows on day d (true rows)
         self.cap: int | None = None                 # a call never returns more than this
         self.earliest = date(2005, 1, 1)
+        self.latest: date | None = None             # no rows after this day (an endpoint whose era ended)
         self.to_inclusive = True
         self.from_inclusive = True
         self.wrapper = ""                           # "" = bare list, else {"<wrapper>": [...], "meta": {...}}
@@ -109,6 +110,8 @@ class EpData:
         if not self.market_wide:
             return []
         e = e_req if self.to_inclusive else e_req - timedelta(days=1)
+        if self.latest is not None:
+            e = min(e, self.latest)
         d = max(s if self.from_inclusive else s + timedelta(days=1), self.earliest)
         out = []
         while d <= e:

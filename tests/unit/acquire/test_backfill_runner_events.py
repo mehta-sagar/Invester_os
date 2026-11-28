@@ -132,16 +132,17 @@ def two(tmp_path):
 @pytest.mark.parametrize("code", [401, 403, 429, 451])
 def test_A30_a_block_on_the_5th_window_stops_the_whole_run_and_notifies_once(tmp_path, code):
     e = two(tmp_path)
-    e.driver.fetch_hook = lambda n, u: status_result(code, u) if n == 5 else None
+    refresh = code in (401, 403)          # S1-T8F F3: a first 401/403 re-anchors and retries once; 429/451 stop at once
+    e.driver.fetch_hook = lambda n, u: status_result(code, u) if n in ((5, 6) if refresh else (5,)) else None
     res = e.run()
     assert res.status == "blocked" and res.exit_code == 3
     bl = e.events("announcements", "blocked")
     assert len(bl) == 1 and bl[0]["start"] == "2026-11-24"
-    assert e.driver.n_fetch == 5
+    assert e.driver.n_fetch == (6 if refresh else 5)
     assert window_urls(e, "pit") == [] and e.events("pit") == []              # no later request, no other endpoint
-    assert len(e.driver.anchors) == 1 and len(e.driver.launches) == 1
+    assert len(e.driver.anchors) == (2 if refresh else 1) and len(e.driver.launches) == 1
     assert len(e.notifier.calls) == 1
-    assert [x for x in e.driver.fetched].count(e.driver.fetched[-1]) == 1     # a 429 is never retried
+    assert [x for x in e.driver.fetched].count(e.driver.fetched[-1]) == (2 if refresh else 1)   # a 429 is never retried
     for h in ("www.nseindia.com", "www.nseindia.in"):
         assert [l for l in e.host_events(h) if l["event"] == "blocked"], h    # mirrored to both hosts
 
@@ -163,7 +164,7 @@ def test_A30_a_block_on_the_com_host_also_blocks_the_in_host(tmp_path):
     from investos.backfill.runner import make_transport
     tr = make_transport(e.cfg, api_origin=COM, driver=e.driver, reaper=e.reaper, clock=e.clock, monotonic=e.mono,
                         wall_clock=e.wall, sleeper=e.sleeper)
-    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n == 2 else None
+    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n in (2, 3) else None
     res = e.run(browser=tr)
     assert res.status == "blocked"
     for h in ("www.nseindia.com", "www.nseindia.in"):
@@ -234,7 +235,7 @@ def test_A38_null_notifier_runs_no_command(tmp_path, monkeypatch):
     monkeypatch.setattr(subprocess, "Popen", boom)
     from investos.core.notify import NullNotifier
     e = two(tmp_path)
-    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n == 2 else None
+    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n in (2, 3) else None
     res = e.run(notifier=NullNotifier())
     assert res.status == "blocked"
 
@@ -242,7 +243,7 @@ def test_A38_null_notifier_runs_no_command(tmp_path, monkeypatch):
 def test_A38_a_notifier_failure_never_breaks_the_run(tmp_path):
     from _s1_helpers import FakeNotifier
     e = two(tmp_path)
-    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n == 2 else None
+    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n in (2, 3) else None
     res = e.run(notifier=FakeNotifier(raises=OSError("no osascript")))
     assert res.status == "blocked" and res.exit_code == 3
 

@@ -174,7 +174,7 @@ def test_CLI_run_with_max_requests_spends_exactly_that(cli):
 
 def test_CLI_run_returns_3_on_a_block(cli):
     one(cli, earliest="2026-11-10")
-    cli.driver.fetch_hook = lambda n, u: status_result(403, u) if n == 2 else None
+    cli.driver.fetch_hook = lambda n, u: status_result(403, u) if n in (2, 3) else None
     code, out, err = cli.cli("backfill", "run")
     assert code == 3
 
