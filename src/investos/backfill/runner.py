@@ -302,6 +302,9 @@ def survey(plan: Sequence[WindowKey], ledger: WindowLedger, night: str, hold: fr
     return sv
 
 
+STALE_AFTER = 3                                             # F10: refreshed failures in a row that stop an endpoint
+
+
 # --------------------------------------------------------------------------- the browser the collector sees
 class RunBrowser:
     """The one object the base collector fetches through. It notices a Mac that slept (R23) and turns a busy
@@ -313,6 +316,9 @@ class RunBrowser:
         self.anchor: str | None = None
         self._mark = 0                                       # gate.anchors at the last data response (F3)
         self._first = False                                  # the last response was the first after an anchor
+        self.stale = False                                   # F10: three refreshed failures in a row on this endpoint
+        self._streak = 0
+        self._dead: str | None = None                        # the url whose refreshed retry failed (not retried)
         self._log = log.get_logger("backfill.run")
 
     def fetch(self, url: str):
@@ -323,13 +329,34 @@ class RunBrowser:
             if self.anchor:
                 self._t.set_anchor(self.anchor)              # the page may have lost its session
         self._last = now
-        resp = self._get(url)
+        resp = self._get_refreshing(url)
         if resp.status in (401, 403) and not self._first and self.anchor:
             # F3: the page may have lost its session mid-night: re-anchor once and fetch the same URL again; the
             # collector only sees the second response. A 401/403 right after an anchor is a block (nothing to refresh).
             self._log.warning("anchor_refresh", status=resp.status)
             self._t.set_anchor(self.anchor)
             resp = self._get(url)
+        return resp
+
+    def _get_refreshing(self, url: str):
+        """F10: a transport error (not a status) re-anchors the page once and retries the request once; a window
+        whose retry also fails is not requested again in this run, and three such failures in a row set ``stale``."""
+        if self.stale or self._dead == url:
+            raise TransportError("session refresh failed; not requested again in this run")
+        try:
+            resp = self._get(url)
+        except TransportError:
+            if not self.anchor:
+                raise
+            self._log.warning("anchor_refresh", status=0)
+            try:
+                self._t.set_anchor(self.anchor)
+                resp = self._get(url)
+            except TransportError:
+                self._streak += 1
+                self._dead, self.stale = url, self._streak >= STALE_AFTER
+                raise
+        self._streak = 0
         return resp
 
     def _get(self, url: str):
@@ -554,13 +581,12 @@ class _Run:
 
     # ---- audit (R8b)
     def _audit(self, ep: Endpoint, probe, ledger: WindowLedger, w: WindowKey, n: int) -> str:
-        """Re-fetch the two halves of a fetched window. Returns equal, more, less or inconclusive."""
+        """Re-fetch the two halves of a fetched window. Returns ok, missing or inconclusive."""
         if self.gate.remaining() < 2:
             raise RunStop("budget", "no budget left for an audit")
         self._tick()
         a, b = split(w)
         outs, reasons = self._collect(ep, probe, ledger, [a, b])
-        rows = []
         for h in (a, b):
             o = outs.get(h.logical_key())
             if o is None:
@@ -571,17 +597,24 @@ class _Run:
                 self._block(ep, probe, ledger, h, detail)
             if kind != "done":
                 return "inconclusive"
-            rows.append(int(detail.split()[1]))
-        total = sum(rows)
-        if total == n:
-            return "equal"
-        if total > n:
-            cur = probe.max_window_days if ledger.shrink() is None else min(probe.max_window_days, ledger.shrink())
-            common = dict(run_id=self.run_id, probe_hash=ep.row_hash())
-            ledger.append("superseded", w, reason=f"halves hold {total} rows, the whole {n}", **common)
-            ledger.append("audit_shrink", w, reason=f"max_window_days={max(1, cur // 2)}", **common)
-            return "more"
-        return "less"
+        whole, halves = self._row_keys(ep, probe, w), set().union(*(self._row_keys(ep, probe, h) for h in (a, b)))
+        if not halves <= whole:
+            return "missing"                                 # the whole was truncated
+        if len(whole) > len(halves):
+            self.log.warning("audit_ok_superset", endpoint=ep.endpoint_id, window=w.logical_key(),
+                             extra=len(whole) - len(halves))
+        return "ok"
+
+    def _row_keys(self, ep: Endpoint, probe, w: WindowKey) -> set[str]:
+        """F11: the rows of a stored window by the endpoint's row key (announcements seq_id, else the row's JSON)."""
+        ent = self.manifest.get_by_key(ep.source, w.logical_key())
+        if ent is None:
+            raise ManifestError(f"{w.logical_key()} is not in the manifest")
+        out = set()
+        for r in rows_of(self.manifest.read_bytes(ep.source, ent.sha256), probe.rows_path):
+            seq = r.get("seq_id") if ep.endpoint_id == "announcements" and isinstance(r, dict) else None
+            out.add(f"seq:{seq}" if seq is not None else json.dumps(r, sort_keys=True))
+        return out
 
     # ---- one endpoint
     def _endpoint(self, ep: Endpoint, probe) -> None:
@@ -589,6 +622,7 @@ class _Run:
         per = self.res.per_endpoint[eid]
         ledger = WindowLedger(self.cfg, eid, clock=self.clock)
         anchored, streak, hold = False, 0, set()
+        self.rb.stale, self.rb._streak, self.rb._dead = False, 0, None
         every = self.cfg.backfill.audit_every
         try:
             while True:
@@ -640,6 +674,9 @@ class _Run:
                     self._block(ep, probe, ledger, *blocked)
                 if storage:
                     raise RunStop("error", storage)
+                if self.rb.stale:
+                    per.update(status="stopped", reason="session_stale: 3 refreshed failures in a row")
+                    return
                 if streak >= HTML_STREAK:
                     self._notify("Invest OS: backfill needs review",
                                  f"{eid}: {streak} windows in a row returned non-JSON; stopped for the night")
@@ -652,11 +689,11 @@ class _Run:
                         continue
                     if i % every and not (probe.row_cap is None and n_rows >= 0.5 * probe.max_safe_rows):
                         continue
-                    if self._audit(ep, probe, ledger, w, n_rows) == "less":
-                        mark_needs_review(self.cfg, eid, f"audit: halves of {w.logical_key()} hold fewer rows")
+                    if self._audit(ep, probe, ledger, w, n_rows) == "missing":
+                        mark_needs_review(self.cfg, eid, f"audit: a half row of {w.logical_key()} is not in the whole")
                         self._notify("Invest OS: backfill needs review",
-                                     f"{eid}: rows disappear when a window narrows; stopped")
-                        per.update(status="needs_review", reason="inconsistent counts in an audit")
+                                     f"{eid}: rows appear when a window narrows; stopped")
+                        per.update(status="needs_review", reason="inconsistent rows in an audit")
                         return
                     if self.gate.remaining() <= 0:
                         break
