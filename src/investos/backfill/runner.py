@@ -97,6 +97,7 @@ class RunGate:
         self.limit = 0
         self.max_requests: int | None = None
         self.count_run = 0
+        self.anchors = 0                                       # anchors made over the life of the gate (F3)
         self.expected_origin: str | None = None
 
     def begin(self, night: str, limit: int, max_requests: int | None = None) -> None:
@@ -142,6 +143,7 @@ class _GatedSession:
     def goto_anchor(self, url: str, timeout_s: float) -> AnchorResult:
         self._gate.hit()
         res = self._inner.goto_anchor(url, timeout_s)
+        self._gate.anchors += 1
         want = self._gate.expected_origin
         if want and res.status not in _BLOCK and _origin(res.final_url) != want:
             raise RunStop("error", f"origin changed: {want} -> {_origin(res.final_url) or 'unknown'}")
@@ -236,6 +238,7 @@ class Survey:
     total: int = 0
     done: int = 0
     rows: int = 0
+    max_rows: int = 0
     splits: int = 0
     unsplittable: int = 0
     failed: int = 0
@@ -275,6 +278,7 @@ def survey(plan: Sequence[WindowKey], ledger: WindowLedger, night: str, hold: fr
             sv.total += 1
             sv.done += 1
             sv.rows += o["rows"]
+            sv.max_rows = max(sv.max_rows, o["rows"])
             return
         if ev in ("split", "superseded") and k.days >= 2:
             for c in split(k):
@@ -298,6 +302,9 @@ def survey(plan: Sequence[WindowKey], ledger: WindowLedger, night: str, hold: fr
     return sv
 
 
+STALE_AFTER = 3                                             # F10: refreshed failures in a row that stop an endpoint
+
+
 # --------------------------------------------------------------------------- the browser the collector sees
 class RunBrowser:
     """The one object the base collector fetches through. It notices a Mac that slept (R23) and turns a busy
@@ -307,6 +314,11 @@ class RunBrowser:
         self._t, self._wall, self._on_gap = transport, wall, on_gap
         self._last: float | None = None
         self.anchor: str | None = None
+        self._mark = 0                                       # gate.anchors at the last data response (F3)
+        self._first = False                                  # the last response was the first after an anchor
+        self.stale = False                                   # F10: three refreshed failures in a row on this endpoint
+        self._streak = 0
+        self._dead: str | None = None                        # the url whose refreshed retry failed (not retried)
         self._log = log.get_logger("backfill.run")
 
     def fetch(self, url: str):
@@ -317,12 +329,46 @@ class RunBrowser:
             if self.anchor:
                 self._t.set_anchor(self.anchor)              # the page may have lost its session
         self._last = now
+        resp = self._get_refreshing(url)
+        if resp.status in (401, 403) and not self._first and self.anchor:
+            # F3: the page may have lost its session mid-night: re-anchor once and fetch the same URL again; the
+            # collector only sees the second response. A 401/403 right after an anchor is a block (nothing to refresh).
+            self._log.warning("anchor_refresh", status=resp.status)
+            self._t.set_anchor(self.anchor)
+            resp = self._get(url)
+        return resp
+
+    def _get_refreshing(self, url: str):
+        """F10: a transport error (not a status) re-anchors the page once and retries the request once; a window
+        whose retry also fails is not requested again in this run, and three such failures in a row set ``stale``."""
+        if self.stale or self._dead == url:
+            raise TransportError("session refresh failed; not requested again in this run")
         try:
-            return self._t.fetch(url)
+            resp = self._get(url)
+        except TransportError:
+            if not self.anchor:
+                raise
+            self._log.warning("anchor_refresh", status=0)
+            try:
+                self._t.set_anchor(self.anchor)
+                resp = self._get(url)
+            except TransportError:
+                self._streak += 1
+                self._dead, self.stale = url, self._streak >= STALE_AFTER
+                raise
+        self._streak = 0
+        return resp
+
+    def _get(self, url: str):
+        try:
+            resp = self._t.fetch(url)
         except TransportError as e:
             if "profile busy" in str(e):
                 raise RunStop("error", "profile busy: another process holds the backfill Chrome profile") from None
             raise
+        anchors = self._t.gate.anchors
+        self._first, self._mark = anchors != self._mark, anchors
+        return resp
 
     def close(self) -> None:
         self._t.close()
@@ -535,13 +581,12 @@ class _Run:
 
     # ---- audit (R8b)
     def _audit(self, ep: Endpoint, probe, ledger: WindowLedger, w: WindowKey, n: int) -> str:
-        """Re-fetch the two halves of a fetched window. Returns equal, more, less or inconclusive."""
+        """Re-fetch the two halves of a fetched window. Returns ok, missing or inconclusive."""
         if self.gate.remaining() < 2:
             raise RunStop("budget", "no budget left for an audit")
         self._tick()
         a, b = split(w)
         outs, reasons = self._collect(ep, probe, ledger, [a, b])
-        rows = []
         for h in (a, b):
             o = outs.get(h.logical_key())
             if o is None:
@@ -552,17 +597,24 @@ class _Run:
                 self._block(ep, probe, ledger, h, detail)
             if kind != "done":
                 return "inconclusive"
-            rows.append(int(detail.split()[1]))
-        total = sum(rows)
-        if total == n:
-            return "equal"
-        if total > n:
-            cur = probe.max_window_days if ledger.shrink() is None else min(probe.max_window_days, ledger.shrink())
-            common = dict(run_id=self.run_id, probe_hash=ep.row_hash())
-            ledger.append("superseded", w, reason=f"halves hold {total} rows, the whole {n}", **common)
-            ledger.append("audit_shrink", w, reason=f"max_window_days={max(1, cur // 2)}", **common)
-            return "more"
-        return "less"
+        whole, halves = self._row_keys(ep, probe, w), set().union(*(self._row_keys(ep, probe, h) for h in (a, b)))
+        if not halves <= whole:
+            return "missing"                                 # the whole was truncated
+        if len(whole) > len(halves):
+            self.log.warning("audit_ok_superset", endpoint=ep.endpoint_id, window=w.logical_key(),
+                             extra=len(whole) - len(halves))
+        return "ok"
+
+    def _row_keys(self, ep: Endpoint, probe, w: WindowKey) -> set[str]:
+        """F11: the rows of a stored window by the endpoint's row key (announcements seq_id, else the row's JSON)."""
+        ent = self.manifest.get_by_key(ep.source, w.logical_key())
+        if ent is None:
+            raise ManifestError(f"{w.logical_key()} is not in the manifest")
+        out = set()
+        for r in rows_of(self.manifest.read_bytes(ep.source, ent.sha256), probe.rows_path):
+            seq = r.get("seq_id") if ep.endpoint_id == "announcements" and isinstance(r, dict) else None
+            out.add(f"seq:{seq}" if seq is not None else json.dumps(r, sort_keys=True))
+        return out
 
     # ---- one endpoint
     def _endpoint(self, ep: Endpoint, probe) -> None:
@@ -570,6 +622,7 @@ class _Run:
         per = self.res.per_endpoint[eid]
         ledger = WindowLedger(self.cfg, eid, clock=self.clock)
         anchored, streak, hold = False, 0, set()
+        self.rb.stale, self.rb._streak, self.rb._dead = False, 0, None
         every = self.cfg.backfill.audit_every
         try:
             while True:
@@ -593,6 +646,7 @@ class _Run:
                     url = anchor_full(ep)
                     self.browser.set_anchor(url)
                     self.rb.anchor, self.gate.expected_origin, anchored = url, probe.api_origin, True
+                n_req, n_lines = self.gate.count_run, len(ledger.lines())
                 outs, reasons = self._collect(ep, probe, ledger, batch)
                 if not outs:
                     per.update(status="error", reason="no request was made (access state or daily cap)")
@@ -613,10 +667,16 @@ class _Run:
                         hold.add(w)
                         streak = streak + 1 if kind == "nonjson" else 0
                         storage = detail if kind == "storage" else storage
+                if self.gate.count_run == n_req and len(ledger.lines()) == n_lines:
+                    per.update(status="error", reason="no progress: a batch made no request and wrote no ledger line")
+                    return
                 if blocked:
                     self._block(ep, probe, ledger, *blocked)
                 if storage:
                     raise RunStop("error", storage)
+                if self.rb.stale:
+                    per.update(status="stopped", reason="session_stale: 3 refreshed failures in a row")
+                    return
                 if streak >= HTML_STREAK:
                     self._notify("Invest OS: backfill needs review",
                                  f"{eid}: {streak} windows in a row returned non-JSON; stopped for the night")
@@ -629,11 +689,11 @@ class _Run:
                         continue
                     if i % every and not (probe.row_cap is None and n_rows >= 0.5 * probe.max_safe_rows):
                         continue
-                    if self._audit(ep, probe, ledger, w, n_rows) == "less":
-                        mark_needs_review(self.cfg, eid, f"audit: halves of {w.logical_key()} hold fewer rows")
+                    if self._audit(ep, probe, ledger, w, n_rows) == "missing":
+                        mark_needs_review(self.cfg, eid, f"audit: a half row of {w.logical_key()} is not in the whole")
                         self._notify("Invest OS: backfill needs review",
-                                     f"{eid}: rows disappear when a window narrows; stopped")
-                        per.update(status="needs_review", reason="inconsistent counts in an audit")
+                                     f"{eid}: rows appear when a window narrows; stopped")
+                        per.update(status="needs_review", reason="inconsistent rows in an audit")
                         return
                     if self.gate.remaining() <= 0:
                         break
@@ -652,7 +712,7 @@ class _Run:
             now = self.clock()
             for ep in ordered(eps):
                 probe = load_probe(self.cfg, ep)
-                why = unusable_reason(probe, now)
+                why = unusable_reason(probe, now) if ep.requestable else "refused: no api_path (endpoint not identified)"
                 halted = AccessState(self.cfg, ep.source, clock=self.clock).status(sorted(NSE_HOSTS)[0]).halted \
                     if not why else False
                 if why or halted:
@@ -691,8 +751,9 @@ class _Run:
         for v in self.res.per_endpoint.values():
             if v["status"] == "pending":
                 v.update(status="not_run", reason=reason)
-        if self.res.requests:
-            _touch(state_dir(self.cfg) / f"ran.{self.night}")
+        if self.res.requests and status in ("complete", "incomplete", "budget", "window_closed") and not any(
+                v["status"] in ("stopped", "error") for v in self.res.per_endpoint.values()):
+            _touch(state_dir(self.cfg) / f"ran.{self.night}")                  # F6: only a clean night lifts the ramp
         if status != "blocked" and self.res.requests:
             r = self.res
             self._notify("Invest OS: backfill night", f"{r.requests} requests, {r.windows_done} windows, "
@@ -747,6 +808,9 @@ def run_probe(cfg: Config, *, browser, manifest, clock=None, sleeper=None, notif
             r._notify(BLOCK_TITLE, f"{host} {code}; backfill stopped for the IST day")
 
         for ep in eps.values():
+            if not ep.requestable:
+                r.res.per_endpoint[ep.endpoint_id] = {"status": "skipped", "reason": "no api_path: nothing to request"}
+                continue
             r.current = ep.endpoint_id
             result = probe_endpoint(ep, browser, clock=r.clock, now_ist=r.ist.date(), store=manifest, report=lines,
                                     symbols=syms, hostname=hostname, on_block=on_block, run_id=r.run_id,

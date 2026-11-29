@@ -11,10 +11,10 @@ from pathlib import Path
 from urllib.parse import quote
 
 __all__ = ["Endpoint", "EndpointTableError", "load_endpoints", "load_symbols", "table_path", "symbols_path", "COLUMNS",
-           "STATUSES", "COM_ORIGIN", "NSE_HOSTS", "parse_day", "has_time", "fmt_date", "build_url", "anchor_full"]
+           "STATUSES", "MIN_START", "COM_ORIGIN", "NSE_HOSTS", "parse_day", "has_time", "fmt_date", "build_url", "anchor_full"]
 
 COLUMNS = ("endpoint_id", "page_url", "anchor_url", "api_path", "params", "date_format", "to_inclusive",
-           "max_window_days", "row_cap", "rows_path", "date_field", "start_date", "time_of_day", "known_at_rule",
+           "max_window_days", "row_cap", "rows_path", "date_field", "start_date", "end_date", "time_of_day", "known_at_rule",
            "status", "notes")
 STATUSES = ("to_probe", "probed", "confirmed", "needs_review", "disabled")
 COM_ORIGIN = "https://www.nseindia.com"
@@ -23,7 +23,7 @@ _ID_RE = re.compile(r"[a-z][a-z0-9_]{0,30}", re.ASCII)
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 _PLACEHOLDERS = frozenset({"from", "to", "symbol"})
 _FORMATS = {"DD-MM-YYYY": "%d-%m-%Y", "YYYY-MM-DD": "%Y-%m-%d"}
-_MIN_START = date(2000, 1, 1)
+MIN_START = date(1990, 1, 1)
 _SYMBOL_RE = re.compile(r"[A-Z0-9][A-Z0-9&_.-]{0,19}", re.ASCII)
 
 
@@ -45,10 +45,15 @@ class Endpoint:
     rows_path: str
     date_field: str
     start_date: date
+    end_date: date | None
     time_of_day: str
     known_at_rule: str
     status: str
     notes: str
+
+    @property
+    def requestable(self) -> bool:
+        return bool(self.api_path)
 
     @property
     def source(self) -> str:
@@ -58,7 +63,7 @@ class Endpoint:
         return [self.endpoint_id, self.page_url, self.anchor_url, self.api_path, self.params, self.date_format,
                 {True: "yes", False: "no", None: ""}[self.to_inclusive], str(self.max_window_days),
                 "" if self.row_cap is None else str(self.row_cap), self.rows_path, self.date_field,
-                self.start_date.isoformat(), self.time_of_day, self.known_at_rule, self.status, self.notes]
+                self.start_date.isoformat(), "" if self.end_date is None else self.end_date.isoformat(), self.time_of_day, self.known_at_rule, self.status, self.notes]
 
     def row_hash(self) -> str:
         """sha256 of the canonical row text: any one-cell change gives another hash (R5)."""
@@ -99,7 +104,8 @@ def _parse_row(cells: list[str], line: int, today: date | None) -> Endpoint:
         raise EndpointTableError(f"{where}: endpoint_id must match [a-z][a-z0-9_]{{0,30}}")
     _check_path(c["page_url"], f"{where} page_url", anchor=True)
     _check_path(c["anchor_url"], f"{where} anchor_url", anchor=True)
-    _check_path(c["api_path"], f"{where} api_path", anchor=False)
+    if c["api_path"] or c["status"] not in ("to_probe", "disabled"):
+        _check_path(c["api_path"], f"{where} api_path", anchor=False)
     _check_placeholders(c["params"], f"{where} params")
     _check_placeholders(c["api_path"], f"{where} api_path")
     if c["date_format"] not in _FORMATS:
@@ -119,14 +125,22 @@ def _parse_row(cells: list[str], line: int, today: date | None) -> Endpoint:
         start = date.fromisoformat(c["start_date"])
     except ValueError:
         raise EndpointTableError(f"{where}: start_date must be an ISO date") from None
-    if start < _MIN_START:
-        raise EndpointTableError(f"{where}: start_date is before {_MIN_START}")
+    if start < MIN_START:
+        raise EndpointTableError(f"{where}: start_date is before {MIN_START}")
     if today is not None and start > today:
         raise EndpointTableError(f"{where}: start_date is after the run date {today}")
+    end = None
+    if c["end_date"]:
+        try:
+            end = date.fromisoformat(c["end_date"])
+        except ValueError:
+            raise EndpointTableError(f"{where}: end_date must be empty or an ISO date") from None
+        if end < start:
+            raise EndpointTableError(f"{where}: end_date is before start_date")
     if c["status"] not in STATUSES:
         raise EndpointTableError(f"{where}: status must be one of {', '.join(STATUSES)}")
     return Endpoint(c["endpoint_id"], c["page_url"], c["anchor_url"], c["api_path"], c["params"], c["date_format"],
-                    incl, int(c["max_window_days"]), cap, c["rows_path"], c["date_field"], start, c["time_of_day"],
+                    incl, int(c["max_window_days"]), cap, c["rows_path"], c["date_field"], start, end, c["time_of_day"],
                     c["known_at_rule"], c["status"], c["notes"])
 
 

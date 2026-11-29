@@ -413,7 +413,7 @@ def test_S1_night_one_spends_the_first_ramp_step_and_a_clean_night_two_spends_th
 def test_S1_a_block_on_night_one_keeps_the_low_step_for_every_later_night(tmp_path):
     e = many(tmp_path)
     e.set_bf(ramp=(40, 80))
-    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n == 10 else None
+    e.driver.fetch_hook = lambda n, u: status_result(403, u) if n in (10, 11) else None
     r1 = e.run()
     assert r1.status == "blocked" and r1.requests < 40
     e.driver.fetch_hook = None
@@ -564,7 +564,7 @@ def test_A34_the_third_window_exhausting_its_retries_is_failed_and_the_next_batc
     res = e.run()
     failed = e.events("announcements", "failed")
     assert len(failed) == 1 and failed[0]["start"] == "2026-11-21" and "after 4 attempts" in failed[0]["reason"]
-    assert len([u for u in window_urls(e, "announcements") if third in u]) == 4
+    assert len([u for u in window_urls(e, "announcements") if third in u]) == 2       # S1-T8F F10: fetch + one retry
     assert len(e.mkeys("announcements")) == 9                                 # the others (batch 2, 3, 4) were fetched
     assert sum(1 for s in e.sleeper.sleeps if s in (1, 2, 4)) >= 3
     assert res.per_endpoint["announcements"]["status"] == "incomplete"
@@ -579,7 +579,7 @@ def test_A34_the_failed_window_is_retried_on_a_later_night(e):
     served = {"n": 0}
 
     def hook(n, u):
-        if third in u and served["n"] < 4:
+        if third in u and served["n"] < 2:           # S1-T8F F10: fetch + one retry
             served["n"] += 1
             return TransportError("timeout")
     e.driver.fetch_hook = hook

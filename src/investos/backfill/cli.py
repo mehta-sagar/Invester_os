@@ -11,10 +11,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
-USAGE = ("usage: investos backfill status [--json]\n"
-         "       investos backfill plan\n"
-         "       investos backfill probe [--outside-window] [--max-requests N]\n"
-         "       investos backfill run [--outside-window] [--max-requests N]")
+USAGE = ("usage: investos backfill status [--json] [--endpoint ID]...\n"
+         "       investos backfill plan [--endpoint ID]...\n"
+         "       investos backfill probe [--outside-window] [--max-requests N] [--endpoint ID]... [--dry-run]\n"
+         "       investos backfill run [--outside-window] [--max-requests N] [--endpoint ID]... [--dry-run]")
 
 _overrides: dict = {}                       # tests inject sleeper, monotonic, wall_clock, manifest, notifier, clock
 
@@ -52,7 +52,12 @@ def _flags(args: Sequence[str], allowed: set[str], valued: set[str]) -> dict | N
     out: dict = {}
     it = iter(args)
     for a in it:
-        if a in allowed and a not in out:
+        if a == "--endpoint" and "--endpoint" in allowed:                   # repeatable
+            v = next(it, None)
+            if v is None or v.startswith("--"):
+                return None
+            out.setdefault(a, []).append(v)
+        elif a in allowed and a not in out:
             out[a] = True
         elif a in valued and a not in out:
             v = next(it, None)
@@ -67,8 +72,9 @@ def _flags(args: Sequence[str], allowed: set[str], valued: set[str]) -> dict | N
 def main(argv: Sequence[str]) -> int:
     args = list(argv)
     sub = args[0] if args else ""
-    specs = {"status": ({"--json"}, set()), "plan": (set(), set()),
-             "probe": ({"--outside-window"}, {"--max-requests"}), "run": ({"--outside-window"}, {"--max-requests"})}
+    specs = {"status": ({"--json", "--endpoint"}, set()), "plan": ({"--endpoint"}, set()),
+             "probe": ({"--outside-window", "--endpoint", "--dry-run"}, {"--max-requests"}),
+             "run": ({"--outside-window", "--endpoint", "--dry-run"}, {"--max-requests"})}
     if sub not in specs:
         print(USAGE, file=sys.stderr)
         return 2
@@ -85,6 +91,15 @@ def main(argv: Sequence[str]) -> int:
         now = _now()
         eps = load_endpoints(table_path(cfg.repo_root), today=now.astimezone(_ist()).date())
         symbols = load_symbols(symbols_path(cfg.repo_root)) if symbols_path(cfg.repo_root).exists() else None
+        if "--endpoint" in flags:
+            unknown = [i for i in flags["--endpoint"] if i not in eps]
+            if unknown:
+                print(f"investos backfill {sub}: unknown endpoint {', '.join(unknown)}; known: {', '.join(eps)}",
+                      file=sys.stderr)
+                return 2
+            eps = {k: v for k, v in eps.items() if k in flags["--endpoint"]}
+        if "--dry-run" in flags:
+            return _dry_run(sub, cfg, eps, now)
         if sub == "status":
             from investos.backfill.status import build_status, format_status
             st = build_status(cfg, eps, now, calendar=_calendar(cfg), symbols=symbols)
@@ -125,6 +140,28 @@ def _plan(cfg, eps, now, symbols) -> int:
         span = f"{ws[0].start}..{ws[-1].end}" if ws else "nothing to fetch"
         print(f"{ep.endpoint_id:<18} {len(ws)} windows  {span}")
     print(f"sum: {total} windows")
+    return 0
+
+
+def _dry_run(sub: str, cfg, eps, now) -> int:
+    """F5: say what would be handled; no browser, no request, no write."""
+    from investos.backfill.ledger import WindowLedger
+    from investos.backfill.probe import load_probe, unusable_reason
+    from investos.backfill.runner import make_plan, ordered, survey
+    ist = now.astimezone(_ist())
+    for ep in (ordered(eps) if sub == "run" else eps.values()):
+        if not ep.requestable:
+            continue
+        if sub == "probe":
+            print(f"{ep.endpoint_id:<18} would be probed")
+            continue
+        probe = load_probe(cfg, ep)
+        if unusable_reason(probe, now):
+            continue
+        plan = make_plan(cfg, ep, probe, WindowLedger(cfg, ep.endpoint_id, clock=lambda: now), ist.date(),
+                         calendar=_calendar(cfg), write=False)
+        sv = survey(plan, WindowLedger(cfg, ep.endpoint_id, clock=lambda: now), ist.date().isoformat())
+        print(f"{ep.endpoint_id:<18} {len(sv.pending)} pending windows")
     return 0
 
 

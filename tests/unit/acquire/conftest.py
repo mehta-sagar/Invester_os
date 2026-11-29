@@ -28,3 +28,28 @@ def mk(roots):
             man.mkdir(parents=True, exist_ok=True)
         return ManifestStore(raw, man, clock=clock) if clock else ManifestStore(raw, man)
     return _mk
+
+
+# ------------------------------------------------------------------ S1-T8F F7: a hang fails instead of freezing the suite
+class BackfillTestTimeout(BaseException):
+    """Raised by SIGALRM; a BaseException so no `except Exception` or `except OSError` in the code under test eats it."""
+
+
+@pytest.fixture(autouse=True)
+def _backfill_hang_guard(request):
+    import signal
+    mod = getattr(request.node, "module", None)
+    if mod is None or not mod.__name__.startswith("test_backfill") or not hasattr(signal, "SIGALRM"):
+        yield
+        return
+
+    def on_alarm(signum, frame):
+        raise BackfillTestTimeout("backfill test ran longer than 60 s (a hang?)")
+
+    old = signal.signal(signal.SIGALRM, on_alarm)
+    signal.alarm(60)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
