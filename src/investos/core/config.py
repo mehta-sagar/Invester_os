@@ -285,7 +285,8 @@ def _parse_backfill(data: dict) -> BackfillConfig:
         if not _is_int(v) or v < 1:
             raise ConfigError(f"backfill.{k}: must be an int >= 1, got {v!r}")
     ws, we = tbl.get("window_start", d.window_start), tbl.get("window_end", d.window_end)
-    if ws < "16:30" and we > "08:30":               # zero-padded HH:MM compares as text
+    crossing = ws > we                               # e.g. 18:00-08:00 crosses midnight (Sagar, 29 Nov 2026)
+    if (ws < "16:30" or we > "08:30") if crossing else (ws < "16:30" and we > "08:30"):   # HH:MM compares as text
         raise ConfigError(f"backfill: the window {ws}-{we} overlaps market hours 08:30-16:30 IST (it applies to every day)")
     prof = tbl.get("profile_name", d.profile_name)
     if not isinstance(prof, str) or not _PROFILE_RE.fullmatch(prof):

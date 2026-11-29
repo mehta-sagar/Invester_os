@@ -11,7 +11,7 @@ from investos.acquire.access import AccessState, AccessStateError
 from investos.backfill.endpoints import NSE_HOSTS, Endpoint
 from investos.backfill.ledger import WindowLedger
 from investos.backfill.probe import PROBE_MAX_AGE_DAYS, load_probe, probe_age_days
-from investos.backfill.runner import make_plan, night_budget, read_counter, state_dir, survey
+from investos.backfill.runner import make_plan, night_budget, night_of, read_counter, state_dir, survey
 from investos.core.config import Config
 
 __all__ = ["build_status", "format_status"]
@@ -50,7 +50,7 @@ def _blocked_until(cfg: Config, now: datetime) -> str | None:
 def build_status(cfg: Config, endpoints: Mapping[str, Endpoint], now: datetime, *, calendar=None,
                  symbols=None) -> dict:
     ist = now.astimezone(IST)
-    night = ist.date().isoformat()
+    night = night_of(cfg, ist)
     budget = night_budget(cfg, night)
     blocked = _blocked_until(cfg, now)
     out: dict[str, dict] = {}

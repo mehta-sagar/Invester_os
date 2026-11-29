@@ -16,7 +16,7 @@ import tempfile
 import time
 from collections import Counter
 from dataclasses import dataclass, field
-from datetime import date, datetime, time as dtime, timezone
+from datetime import timedelta, date, datetime, time as dtime, timezone
 from math import ceil
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
@@ -39,7 +39,7 @@ from investos.core.config import Config
 from investos.core.notify import NullNotifier
 
 __all__ = ["RunStop", "RunGate", "BackfillTransport", "make_transport", "BackfillResult", "run_backfill", "run_probe",
-           "survey", "Survey", "make_plan", "night_budget", "night_counter_path", "read_counter", "state_dir",
+           "survey", "Survey", "make_plan", "night_budget", "night_of", "window_open", "night_counter_path", "read_counter", "state_dir",
            "window_open", "market_hours", "DEFAULT_API_ORIGIN", "CORE_IDS", "ordered"]
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -203,7 +203,19 @@ def _hm(text: str) -> dtime:
 
 
 def window_open(cfg: Config, now_ist: datetime) -> bool:
-    return _hm(cfg.backfill.window_start) <= now_ist.time() < _hm(cfg.backfill.window_end)
+    start, end, t = _hm(cfg.backfill.window_start), _hm(cfg.backfill.window_end), now_ist.time()
+    if start > end:                                    # a window crossing midnight, e.g. 18:00-08:00
+        return t >= start or t < end
+    return start <= t < end
+
+
+def night_of(cfg: Config, now_ist: datetime) -> str:
+    """The night (budget key) a moment belongs to: for a window crossing midnight, the hours before its end belong
+    to the previous evening's night."""
+    start, end = _hm(cfg.backfill.window_start), _hm(cfg.backfill.window_end)
+    if start > end and now_ist.time() < end:
+        return (now_ist.date() - timedelta(days=1)).isoformat()
+    return now_ist.date().isoformat()
 
 
 def market_hours(now_ist: datetime) -> bool:
@@ -414,7 +426,7 @@ class _Run:
         self.log = log.get_logger("backfill.run")
         now = self.clock()
         self.ist = now.astimezone(IST)
-        self.night = self.ist.date().isoformat()
+        self.night = night_of(cfg, self.ist)
         self.run_id = "backfill-" + now.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         self.res = BackfillResult("complete", 0)
         self.gate: RunGate = getattr(browser, "gate", None)
