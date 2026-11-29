@@ -564,7 +564,7 @@ def test_A34_the_third_window_exhausting_its_retries_is_failed_and_the_next_batc
     res = e.run()
     failed = e.events("announcements", "failed")
     assert len(failed) == 1 and failed[0]["start"] == "2026-11-21" and "after 4 attempts" in failed[0]["reason"]
-    assert len([u for u in window_urls(e, "announcements") if third in u]) == 4
+    assert len([u for u in window_urls(e, "announcements") if third in u]) == 2       # S1-T8F F10: fetch + one retry
     assert len(e.mkeys("announcements")) == 9                                 # the others (batch 2, 3, 4) were fetched
     assert sum(1 for s in e.sleeper.sleeps if s in (1, 2, 4)) >= 3
     assert res.per_endpoint["announcements"]["status"] == "incomplete"
@@ -579,7 +579,7 @@ def test_A34_the_failed_window_is_retried_on_a_later_night(e):
     served = {"n": 0}
 
     def hook(n, u):
-        if third in u and served["n"] < 4:
+        if third in u and served["n"] < 2:           # S1-T8F F10: fetch + one retry
             served["n"] += 1
             return TransportError("timeout")
     e.driver.fetch_hook = hook

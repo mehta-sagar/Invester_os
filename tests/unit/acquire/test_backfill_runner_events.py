@@ -89,27 +89,26 @@ def test_A18_halves_that_sum_to_the_parent_keep_the_parent_and_store_the_halves_
     assert len(e.mkeys("announcements")) == 5 + 2
 
 
-def test_A18_halves_that_sum_to_more_supersede_the_parent_and_halve_the_window_width(tmp_path):
+def test_A18_a_half_row_missing_from_the_whole_makes_the_endpoint_needs_review_and_stops_it(tmp_path):
+    # S1-T8F F11: the old "more" path (supersede + shrink) is replaced by the row-set rule
     def hook(rows, s, t):
         return rows + [dict(rows[0], symbol="X1"), dict(rows[0], symbol="X2")] if s == t else rows
     e = audit_env(tmp_path, hook)
-    e.run()
-    sh = e.events("announcements", "audit_shrink")
-    sup = e.events("announcements", "superseded")
-    assert len(sh) == 1 and len(sup) == 1 and (sup[0]["start"], sup[0]["end"]) == parent_win(e)
-    later = [w for w in e.world.eps["announcements"].windows if w[0] > day("2026-11-24")]
-    assert later and all((b - a).days == 0 for a, b in later)                  # unfetched windows are now one day wide
+    res = e.run()
+    assert res.per_endpoint["announcements"]["status"] == "needs_review"
+    assert e.events("announcements", "audit_shrink") == [] and e.events("announcements", "superseded") == []
+    assert not [w for w in e.world.eps["announcements"].windows if w[0] > day("2026-11-24") and w[1] > day("2026-11-24")]
+    assert len([c for c in e.notifier.calls if "review" in (c[0] + c[1]).lower()]) == 1
 
 
-def test_A18_halves_that_sum_to_less_make_the_endpoint_needs_review_and_stop_it(tmp_path):
+def test_A18_halves_that_hold_fewer_rows_than_the_whole_are_accepted_as_a_superset(tmp_path):
+    # S1-T8F F11: every half row is in the whole, so the whole is kept (was: needs_review on counts)
     def hook(rows, s, t):
         return rows[:-1] if s == t else rows
     e = audit_env(tmp_path, hook)
     res = e.run()
-    v = res.per_endpoint["announcements"]
-    assert v["status"] == "needs_review" or v["status"] == "stopped"
-    assert not [w for w in e.world.eps["announcements"].windows if w[0] > day("2026-11-24") and w[1] > day("2026-11-24")]
-    assert len([c for c in e.notifier.calls if "review" in (c[0] + c[1]).lower()]) == 1
+    assert res.per_endpoint["announcements"]["status"] == "complete"
+    assert e.probe("announcements").status != "needs_review"
 
 
 def test_A18_the_audit_runs_on_window_index_modulo_audit_every_not_on_another_index(tmp_path):

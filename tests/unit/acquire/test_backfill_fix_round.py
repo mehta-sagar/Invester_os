@@ -522,7 +522,8 @@ def test_F9d_an_audit_that_finds_fewer_rows_marks_the_probe_needs_review_and_the
     e = BfEnv(tmp_path, ids=["announcements"], bf={"audit_every": 3, "batch_windows": 1})
     e.write_probes(["announcements"], announcements={"earliest_date": "2026-11-19", "max_window_days": 2,
                                                      "max_safe_rows": 100000})
-    e.world.eps["announcements"].row_hook = lambda rows, s, t: rows[:-1] if s == t else rows
+    # S1-T8F F11: a half row that is not in the whole (was: halves with fewer rows)
+    e.world.eps["announcements"].row_hook = lambda rows, s, t: rows + [dict(rows[0], symbol="X1")] if s == t else rows
     e.run()
     assert e.probe("announcements").status == "needs_review"
     n = e.driver.n_requests()
