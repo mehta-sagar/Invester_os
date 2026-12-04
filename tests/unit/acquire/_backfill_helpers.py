@@ -97,6 +97,10 @@ class EpData:
         self.date_field = "an_dt"
         self.undercount = None                      # fn(width_days, n_true, from_date) -> n served
         self.row_hook = None                        # fn(rows, s, e) -> rows
+        self.page_size: int | None = None           # paginated like integrated-filing-results: {"data","size","page","totalCount"}
+        self.page_ignored = False                   # the server serves page 1 whatever page= says
+        self.total_hook = None                      # fn(true_total) -> the totalCount the server claims
+        self.page_log: list[int | None] = []        # the page= of every call, as requested
         self.mode = "ok"                            # ok | html | empty_obj | error_obj | not_json
         self.market_wide = True
         self.symbol_rows = 23
@@ -121,7 +125,7 @@ class EpData:
             d += timedelta(days=1)
         return out
 
-    def body(self, s: date | None, e_req: date | None, symbol=None) -> bytes:
+    def body(self, s: date | None, e_req: date | None, symbol=None, page: int | None = None) -> bytes:
         self.calls += 1
         if self.mode == "html":
             return b"<html><body>Access Denied</body></html>"
@@ -143,6 +147,13 @@ class EpData:
             if self.cap is not None:
                 n = min(n, self.cap)
             rows = rows[:n]
+        if self.page_size:
+            self.page_log.append(page)
+            total = len(rows)
+            claimed = self.total_hook(total) if self.total_hook is not None else total
+            pg = 1 if self.page_ignored or page is None else page
+            chunk = rows[(pg - 1) * self.page_size: pg * self.page_size]
+            return json.dumps({"data": chunk, "size": self.page_size, "page": 0, "totalCount": claimed}).encode("utf-8")
         obj = rows if not self.wrapper else {self.wrapper: rows, "meta": {"call": self.calls}}
         return json.dumps(obj).encode("utf-8")
 
@@ -184,7 +195,7 @@ class World:
         s = _parse_q((q.get("from_date") or q["from"])[0])
         e = _parse_q((q.get("to_date") or q["to"])[0])
         ep.windows.append((s, e))
-        return ep.body(s, e)
+        return ep.body(s, e, page=int(q["page"][0]) if "page" in q else None)
 
 
 class BfSession:
@@ -323,7 +334,7 @@ def make_probe(ep, **over):
 
 # ------------------------------------------------------------------ the environment
 def rendered_access() -> dict:
-    out = {f"backfill_{i}": {"mode": "real_browser", "daily_cap": 9000} for i in IDS}
+    out = {f"backfill_{i}": {"mode": "real_browser", "daily_cap": 9000} for i in IDS + ["pit_gg", "results_integrated"]}
     out["backfill_probe"] = {"mode": "real_browser", "daily_cap": 9000}
     return out
 
