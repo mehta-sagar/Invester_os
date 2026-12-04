@@ -62,7 +62,8 @@ def test_D1_a_stored_window_at_the_effective_cap_is_refetched_as_halves_and_noth
     assert e.ledger_path("block_deals").read_bytes().startswith(ledger_before)       # no existing ledger line is rewritten
     whole = "block_deals/2026-11-19_2026-11-25"
     assert set(keys_before) <= set(e.mkeys("block_deals")) and e.mkeys("block_deals").count(whole) == 1
-    assert {whole + "/a", whole + "/b"} <= set(e.mkeys("block_deals"))
+    # halves are keyed by their own dates (as live: block_deals/2017-03-17_2017-03-20/a); Orchestrator fix 4 Dec
+    assert {"block_deals/2026-11-19_2026-11-22/a", "block_deals/2026-11-23_2026-11-25/b"} <= set(e.mkeys("block_deals"))
     assert e.states("block_deals")[whole] == "fetched"                               # the whole keeps its line
     assert [x["rows"] for x in e.events("block_deals", "fetched")][-2:] == [40, 30]  # 19..22 and 23..25
     e.assert_counter()
