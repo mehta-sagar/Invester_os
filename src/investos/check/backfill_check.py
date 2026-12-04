@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from investos.acquire.access import AccessState
 from investos.acquire.manifest import ManifestError, ManifestStore
-from investos.backfill.collector import rows_of
+from investos.backfill.collector import window_rows
 from investos.backfill.endpoints import COLUMNS, EndpointTableError, load_endpoints, table_path
 from investos.backfill.ledger import DONE_EVENTS, LedgerError, WindowKey, WindowLedger, ledger_dir
 from investos.backfill.planner import read_plan, split, write_plan
@@ -65,6 +65,12 @@ def _is_evidence(k: WindowKey, done: list[WindowKey]) -> bool:
                for p in done)
 
 
+def _is_page(key: str, ledger_keys: set) -> bool:
+    """G9: a further page of a paginated window (`<window key>/p<n>`) is recorded by its window's ledger line."""
+    base, _, tail = key.rpartition("/")
+    return len(tail) > 1 and tail[0] == "p" and tail[1:].isdigit() and base in ledger_keys
+
+
 def _endpoint_findings(cfg: Config, ep, probes: dict, store: ManifestStore, now: datetime, fails: list[str],
                        warns: list[str]) -> None:
     eid = ep.endpoint_id
@@ -100,7 +106,7 @@ def _endpoint_findings(cfg: Config, ep, probes: dict, store: ManifestStore, now:
     for k, s in done.items():
         if s.logical_key not in mkeys:
             fails.append(f"unrecorded_fetch {eid}: {s.logical_key} is in the ledger but not in the manifest")
-    for key in sorted(set(mkeys) - ledger_keys):
+    for key in sorted(k for k in set(mkeys) - ledger_keys if not _is_page(k, ledger_keys)):
         fails.append(f"unrecorded_fetch {eid}: {key} is in the manifest but not in the ledger (run repairs it)")
 
     donel = list(done)
@@ -135,7 +141,7 @@ def _endpoint_findings(cfg: Config, ep, probes: dict, store: ManifestStore, now:
             if mkeys[s.logical_key].sha256 != s.sha256:
                 fails.append(f"verify_failed {eid}: {s.logical_key}: the ledger sha is not the manifest sha")
             try:
-                n = len(rows_of(data, rows_path))
+                n = window_rows(ep, rows_path, data)
             except ValueError as e:
                 fails.append(f"rows_mismatch {eid}: {s.logical_key}: {e}")
                 continue
