@@ -53,6 +53,9 @@ max_body_bytes = 536870912
 # [collect.access.backfill_pit]
 # mode = "real_browser"
 # daily_cap = 9000
+# [collect.access.backfill_pit_gg]
+# mode = "real_browser"
+# daily_cap = 9000
 # [collect.access.backfill_corporate_actions]
 # mode = "real_browser"
 # daily_cap = 9000
@@ -69,6 +72,9 @@ max_body_bytes = 536870912
 # mode = "real_browser"
 # daily_cap = 9000
 # [collect.access.backfill_results]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_results_integrated]
 # mode = "real_browser"
 # daily_cap = 9000
 # [collect.access.backfill_probe]
