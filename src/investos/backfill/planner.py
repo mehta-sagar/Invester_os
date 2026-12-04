@@ -15,7 +15,7 @@ from investos.backfill.endpoints import Endpoint
 from investos.backfill.ledger import WindowKey, ledger_dir
 from investos.core.config import Config
 
-__all__ = ["plan_windows", "split", "write_plan", "read_plan", "symbol_parts", "TRADING_DAY_ENDPOINTS"]
+__all__ = ["effective_cap", "plan_windows", "split", "write_plan", "read_plan", "symbol_parts", "TRADING_DAY_ENDPOINTS"]
 
 TRADING_DAY_ENDPOINTS = frozenset({"bulk_deals"})
 _ONE_DAY = timedelta(days=1)
@@ -46,11 +46,17 @@ def symbol_parts(symbols: Sequence[str]) -> dict[str, str]:
     return out
 
 
+def effective_cap(ep: Endpoint, probe) -> int | None:
+    """G7: the row cap of an endpoint is the probed cap when there is one, else the table cap (None when neither)."""
+    cap = getattr(probe, "row_cap", None) if probe is not None else None
+    return cap if cap is not None else ep.row_cap
+
+
 def _width(ep: Endpoint, probe, max_window_days: int | None) -> int:
     w = int(probe.max_window_days)
     if max_window_days is not None:
         w = min(w, int(max_window_days))
-    cap, rpd = probe.row_cap, getattr(probe, "rows_per_day", None)
+    cap, rpd = effective_cap(ep, probe), getattr(probe, "rows_per_day", None)
     if cap and rpd and rpd > 0:
         w = min(w, max(1, int(_FILL * cap / rpd + 1e-9)))
     return max(1, w)

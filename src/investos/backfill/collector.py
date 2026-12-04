@@ -113,6 +113,19 @@ class BackfillCollector(Collector):
                 return f"date outside window: {day} not in {w.start}..{w.end}"
         return ""
 
+    _page_stop: _Stop | None = None
+
+    def _judge(self, key, url, resp, received_at, final_url, sent):
+        """D3: a daily-cap or access-state refusal on page n >= 2 aborts the run like the same refusal on page 1 (no
+        `failed` line for the window): the base's `_judge` turns exceptions of `check_body` into UNREADABLE, so the stop
+        is kept aside and raised here, where `_do_key` handles it."""
+        self._page_stop = None
+        rec = super()._judge(key, url, resp, received_at, final_url, sent)
+        if self._page_stop is not None:
+            stop, self._page_stop = self._page_stop, None
+            raise stop
+        return rec
+
     # ---- G9: paginated windows
     def _check_paged(self, key: str, w: WindowKey, rows: list, resp: Response) -> BodyVerdict:
         """Fetch pages 2..N of the window through the same transport (same gate, spacing and night budget), accept only
@@ -164,7 +177,8 @@ class BackfillCollector(Collector):
         interval = max(self._cfg.rate_limits.interval_for(host), _FLOOR_INTERVAL_S)
         try:
             self._gate(key, host, interval, 1, "")
-        except _Stop as s:
+        except _Stop as s:                                    # D3: the base's _judge swallows exceptions; _judge below re-raises it
+            self._page_stop = s
             return s.reason
         self._calls += 1
         try:

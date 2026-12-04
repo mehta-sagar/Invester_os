@@ -31,7 +31,7 @@ from investos.backfill.collector import NOT_JSON, make_collector_class, rows_of,
 from investos.backfill.endpoints import (COM_ORIGIN, NSE_HOSTS, Endpoint, EndpointTableError, anchor_full,
                                          load_endpoints, load_symbols, symbols_path, table_path)
 from investos.backfill.ledger import DONE_EVENTS, LedgerError, WindowKey, WindowLedger
-from investos.backfill.planner import plan_windows, split, write_plan
+from investos.backfill.planner import effective_cap, plan_windows, split, write_plan
 from investos.backfill.probe import (MAX_REQUESTS_PER_ENDPOINT, ProbeBlocked, ProbeError, load_probe, load_probe_file,
                                      mark_needs_review, probe_endpoint, save_probe_results, unusable_reason, write_probe_report)
 from investos.core import log
@@ -265,9 +265,12 @@ def make_plan(cfg: Config, ep: Endpoint, probe, ledger: WindowLedger, today: dat
     return write_plan(cfg, ep, probe, today, **kw) if write else plan_windows(ep, probe, today, **kw)
 
 
-def survey(plan: Sequence[WindowKey], ledger: WindowLedger, night: str, hold: frozenset | set = frozenset()) -> Survey:
+def survey(plan: Sequence[WindowKey], ledger: WindowLedger, night: str, hold: frozenset | set = frozenset(),
+           cap: int | None = None) -> Survey:
     """Walk the plan against the ledger. A split or superseded window is its halves; a failed window waits for a
-    later night and is skipped after MAX_FAILED lines; an unsplittable window is a recorded gap."""
+    later night and is skipped after MAX_FAILED lines; an unsplittable window is a recorded gap. With ``cap`` (the
+    effective row cap, G7b) a stored window of two or more days at or above it is not done: its halves are visited
+    (a read-time rule, nothing on disk changes)."""
     st: dict[WindowKey, dict] = {}
     nfail: Counter = Counter()
     sv = Survey()
@@ -286,6 +289,10 @@ def survey(plan: Sequence[WindowKey], ledger: WindowLedger, night: str, hold: fr
     def visit(k: WindowKey) -> None:
         o = st.get(k)
         ev = o["event"] if o else None
+        if ev in DONE_EVENTS and cap is not None and k.days >= 2 and o["rows"] >= cap:
+            for c in split(k):                              # G7b: stored at the cap, so it may be truncated
+                visit(c)
+            return
         if ev in DONE_EVENTS:
             sv.total += 1
             sv.done += 1
@@ -640,7 +647,7 @@ class _Run:
             while True:
                 plan = make_plan(self.cfg, ep, probe, ledger, self.ist.date(), calendar=self.calendar,
                                  symbols=self._symbols(ep, probe))
-                sv = survey(plan, ledger, self.night, hold)
+                sv = survey(plan, ledger, self.night, hold, effective_cap(ep, probe))
                 if not sv.pending:
                     left = len(sv.unresolved)
                     per.update(status="incomplete" if left else "complete",

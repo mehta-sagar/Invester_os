@@ -334,6 +334,9 @@ class _Probe:
         set_anchor = getattr(self.browser, "set_anchor", None)
         if set_anchor is None:
             raise _TransportStop(str(first)) from None
+        if self.n >= self.limit:
+            raise _Stop(f"request limit {self.limit} reached")
+        self.n += 1                                          # D4: the retry is a request of this endpoint's limit
         try:
             set_anchor(anchor_full(self.ep))
             pace = getattr(self.browser, "pace", None)

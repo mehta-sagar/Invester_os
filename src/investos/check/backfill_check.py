@@ -15,7 +15,7 @@ from investos.acquire.manifest import ManifestError, ManifestStore
 from investos.backfill.collector import window_rows
 from investos.backfill.endpoints import COLUMNS, EndpointTableError, load_endpoints, table_path
 from investos.backfill.ledger import DONE_EVENTS, LedgerError, WindowKey, WindowLedger, ledger_dir
-from investos.backfill.planner import read_plan, split, write_plan
+from investos.backfill.planner import effective_cap, read_plan, split, write_plan
 from investos.backfill.probe import (PROBE_MAX_AGE_DAYS, ProbeError, ProbeResult, load_probe_file, probe_age_days,
                                      save_probe_results)
 from investos.backfill.runner import make_plan, state_dir, survey
@@ -63,6 +63,19 @@ def _is_evidence(k: WindowKey, done: list[WindowKey]) -> bool:
     """A done window inside a done window of the same lineage is audit evidence, not a live window."""
     return any(len(p.part) < len(k.part) and k.part.startswith(p.part) and p.start <= k.start and k.end <= p.end
                for p in done)
+
+
+def _halves_cover(k: WindowKey, done: dict, cap: int) -> bool:
+    """G7b: a stored window at the cap is settled when done windows of its own lineage (not themselves at the cap and
+    splittable) cover every day of it; a one-day window cannot be settled."""
+    if k.days < 2:
+        return False
+    days = {k.start + timedelta(days=i) for i in range(k.days)}
+    for d, s in done.items():
+        if (len(d.part) > len(k.part) and d.part.startswith(k.part) and k.start <= d.start and d.end <= k.end
+                and not (s.rows is not None and s.rows >= cap and d.days >= 2)):
+            days -= {d.start + timedelta(days=i) for i in range(d.days)}
+    return not days
 
 
 def _is_page(key: str, ledger_keys: set) -> bool:
@@ -147,16 +160,18 @@ def _endpoint_findings(cfg: Config, ep, probes: dict, store: ManifestStore, now:
                 continue
             if n != s.rows:
                 fails.append(f"rows_mismatch {eid}: {s.logical_key}: ledger rows {s.rows}, stored rows {n}")
-    if probe is not None and probe.row_cap:
+    cap = effective_cap(ep, probe)                         # G7b: the probed cap, else the table cap
+    if cap:
         for k, s in done.items():
-            if s.rows is not None and s.rows >= probe.row_cap:
-                fails.append(f"cap_window_trusted {eid}: {s.logical_key} holds {s.rows} rows, the cap is {probe.row_cap}")
+            if s.rows is not None and s.rows >= cap and not _halves_cover(k, done, cap):
+                fails.append(f"cap_window_trusted {eid}: {s.logical_key} holds {s.rows} rows, the cap is {cap}"
+                             + (" (its halves are not done yet)" if k.days >= 2 else ""))
     if done and not (valid and probe.status == "confirmed"):
         fails.append(f"unprobed_fetch {eid}: windows were fetched but no confirmed probe matches the table row")
     elif valid and probe.status == "confirmed" and probe_age_days(probe, now) > PROBE_MAX_AGE_DAYS:
         try:
             pending = survey(make_plan(cfg, ep, probe, ledger, now.astimezone(IST).date(), write=False), ledger,
-                             now.astimezone(IST).date().isoformat()).pending
+                             now.astimezone(IST).date().isoformat(), cap=cap).pending
         except ValueError:
             pending = []
         if pending:
