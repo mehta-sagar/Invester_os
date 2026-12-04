@@ -27,13 +27,13 @@ from investos.acquire.access import AccessState, AccessStateError
 from investos.acquire.base import Outcome, RunRange, TransportError
 from investos.acquire.browser import AnchorResult, BrowserSession, PlaywrightDriver, RealBrowserTransport
 from investos.acquire.manifest import ManifestError
-from investos.backfill.collector import NOT_JSON, make_collector_class, rows_of
+from investos.backfill.collector import NOT_JSON, make_collector_class, rows_of, window_rows
 from investos.backfill.endpoints import (COM_ORIGIN, NSE_HOSTS, Endpoint, EndpointTableError, anchor_full,
                                          load_endpoints, load_symbols, symbols_path, table_path)
 from investos.backfill.ledger import DONE_EVENTS, LedgerError, WindowKey, WindowLedger
 from investos.backfill.planner import plan_windows, split, write_plan
-from investos.backfill.probe import (MAX_REQUESTS_PER_ENDPOINT, ProbeBlocked, ProbeError, load_probe, mark_needs_review,
-                                     probe_endpoint, save_probe_results, unusable_reason, write_probe_report)
+from investos.backfill.probe import (MAX_REQUESTS_PER_ENDPOINT, ProbeBlocked, ProbeError, load_probe, load_probe_file,
+                                     mark_needs_review, probe_endpoint, save_probe_results, unusable_reason, write_probe_report)
 from investos.core import log
 from investos.core.config import Config
 from investos.core.notify import NullNotifier
@@ -511,7 +511,7 @@ class _Run:
         ent = self.manifest.get_by_key(ep.source, key)
         if ent is None:
             raise ManifestError(f"{key} is not in the manifest")
-        n = len(rows_of(self.manifest.read_bytes(ep.source, ent.sha256), probe.rows_path))
+        n = window_rows(ep, probe.rows_path, self.manifest.read_bytes(ep.source, ent.sha256))   # G9: total, not page 1
         ev = "fetched" if n else "empty"
         ledger.append(ev, w, rows=n, sha256=ent.sha256, logical_key=key, run_id=self.run_id,
                       probe_hash=ep.row_hash())
@@ -697,9 +697,10 @@ class _Run:
                 index = {k: i for i, k in enumerate(plan, 1)}
                 for w, n_rows in fetched:
                     i = index.get(w)
-                    if i is None or w.days < 2 or probe.mode == "per_company":
-                        continue
-                    if i % every and not (probe.row_cap is None and n_rows >= 0.5 * probe.max_safe_rows):
+                    if i is None or w.days < 2 or probe.mode == "per_company" or ep.total_path is not None:
+                        continue                                  # G9: no audit halves for a paginated endpoint
+                    no_cap = probe.row_cap is None and ep.row_cap is None            # G7: the table cap counts too
+                    if i % every and not (no_cap and n_rows >= 0.5 * probe.max_safe_rows):
                         continue
                     if self._audit(ep, probe, ledger, w, n_rows) == "missing":
                         mark_needs_review(self.cfg, eid, f"audit: a half row of {w.logical_key()} is not in the whole")
@@ -819,6 +820,7 @@ def run_probe(cfg: Config, *, browser, manifest, clock=None, sleeper=None, notif
             _touch(state_dir(cfg) / f"block.{r.night}")
             r._notify(BLOCK_TITLE, f"{host} {code}; backfill stopped for the IST day")
 
+        stale = 0                                             # G1: consecutive endpoints whose probe ended on a transport stop
         for ep in eps.values():
             if not ep.requestable:
                 r.res.per_endpoint[ep.endpoint_id] = {"status": "skipped", "reason": "no api_path: nothing to request"}
@@ -827,9 +829,21 @@ def run_probe(cfg: Config, *, browser, manifest, clock=None, sleeper=None, notif
             result = probe_endpoint(ep, browser, clock=r.clock, now_ist=r.ist.date(), store=manifest, report=lines,
                                     symbols=syms, hostname=hostname, on_block=on_block, run_id=r.run_id,
                                     max_requests=MAX_REQUESTS_PER_ENDPOINT)
-            save_probe_results(cfg, [result])
-            r.res.per_endpoint[ep.endpoint_id] = {"status": result.status, "reason": "; ".join(result.reasons)}
+            reason = "; ".join(result.reasons)
+            before = load_probe_file(cfg).get(ep.endpoint_id) if result.inconclusive else None
+            if before is not None and before.status == "confirmed" and before.row_hash == ep.row_hash():
+                # G2: only network errors, so no evidence against the last confirmation of this very table row: keep it
+                # untouched (probed_at too: the 30 day age rule still ends an endless streak)
+                r.log.warning("probe_inconclusive", endpoint=ep.endpoint_id, reason=reason)
+                r.res.per_endpoint[ep.endpoint_id] = {"status": "confirmed", "reason": f"probe_inconclusive: {reason}"}
+            else:
+                save_probe_results(cfg, [result])
+                r.res.per_endpoint[ep.endpoint_id] = {"status": result.status, "reason": reason}
             r.current = None
+            stale = stale + 1 if result.inconclusive else 0
+            if stale >= STALE_AFTER:
+                raise RunStop("stopped", f"session_stale: {stale} endpoints in a row ended on network errors "
+                                         f"after a session refresh; the probe stops for tonight")
     except RunStop as s:
         status, reason = s.status, s.reason
     except ProbeBlocked as b:
