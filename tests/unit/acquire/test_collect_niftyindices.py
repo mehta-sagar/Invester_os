@@ -226,8 +226,6 @@ def test_T5_constituents(e):
     assert run_csv(e, "nifty-next-50", good.replace(b"INE", b"XXX")) == "unreadable"
     assert run_csv(e, "nifty-bank", good, status=500) == "unreadable"
     assert run_csv(e, "nifty-it", b"gone", status=404) == "missing_holiday"          # unverified slug, 404
-    e2 = e
-    assert run_csv(e2, "nifty-50", b"gone", status=404) in ("unreadable", "fetched")  # verified slug: see next test
 
 
 def test_T5_verified_slug_404_is_unreadable(e):
