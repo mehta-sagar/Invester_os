@@ -133,6 +133,7 @@ def estimate_history_requests() -> int:
 
 # --------------------------------------------------------------------------- transport (spec N1, S1-T15B)
 ANCHOR_URL = f"{BASE}/reports/historical-data"            # the site's own historical-data page (probe 5 Dec 2026)
+ANCHOR_SETTLE_S = 3.0                                     # after "load": let the page's own scripts finish (fix 5 Dec)
 PROFILE_NAME = "chrome-profile-niftyindices"              # own Chrome profile and lock: never shared with the other jobs
 HOST = "www.niftyindices.com"
 
@@ -146,6 +147,8 @@ class NiftyBrowserTransport(RealBrowserTransport):
         kw.setdefault("profile_name", PROFILE_NAME)
         super().__init__(cfg, **kw)
         self.set_anchor(ANCHOR_URL)
+        self.anchor_wait = "load"                             # fix 5 Dec: API answers only a fully loaded page
+        self.anchor_settle_s = ANCHOR_SETTLE_S
 
     def fetch(self, url: str) -> BrowserResponse:
         parts = urlsplit(url)
