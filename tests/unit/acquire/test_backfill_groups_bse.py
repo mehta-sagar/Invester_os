@@ -202,7 +202,7 @@ def test_shipped_bse_table_exists_with_three_rows_status_to_probe_and_group_bse(
 def test_the_nse_table_is_untouched_every_old_row_hash_holds_and_every_nse_row_is_group_nse():
     from investos.backfill.endpoints import load_endpoints
     eps = load_endpoints(SHIPPED_TABLE)
-    assert list(eps)[:13] == list(EXISTING_HASHES) + ["bhav_legacy", "bhav_udiff", "mto"] and len(eps) == 13
+    assert list(eps)[:13] == list(EXISTING_HASHES) + ["bhav_legacy", "bhav_udiff", "mto"] and len(eps) == 20   # S1-T13: + 7 file rows
     for eid, h in EXISTING_HASHES.items():
         assert eps[eid].row_hash() == h, eid
     assert {ep.group for ep in eps.values()} == {"nse"}

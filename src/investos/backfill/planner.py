@@ -90,6 +90,11 @@ def plan_windows(ep: Endpoint, probe, end: date, *, calendar=None, done: Iterabl
     last = end - _ONE_DAY if ep.end_date is None else min(end - _ONE_DAY, ep.end_date)
     if first > last:
         return []
+    if ep.is_snapshot:                                      # S1-T13: one window, the last completed weekday (a night's copy)
+        ds = [last - timedelta(days=i) for i in range(3)]
+        d = next(x for x in ds if x.weekday() < 5)
+        return [WindowKey(ep.endpoint_id, d, d)] if d >= first and not any(k.endpoint_id == ep.endpoint_id and k.start == d
+                                                                           for k in done) else []
     if ep.is_file:                                          # S1-T9: one window per weekday, no splitting, no calendar
         return [WindowKey(ep.endpoint_id, d, d) for d in (first + timedelta(days=i) for i in range((last - first).days + 1))
                 if d.weekday() < 5]

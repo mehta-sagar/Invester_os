@@ -19,7 +19,8 @@ def err(path):
 # ------------------------------------------------------------------ A1 the shipped table
 def test_A1_shipped_table_has_the_catalogue_endpoints_and_the_two_era_rows_all_to_probe():
     eps = load(SHIPPED_TABLE)                                   # S1-T8F F1g: eight catalogue rows + pit_gg + results_integrated
-    assert sorted(eps) == sorted(IDS + ["pit_gg", "results_integrated", "bhav_legacy", "bhav_udiff", "mto"])  # + S1-T9 archives
+    assert sorted(eps) == sorted(IDS + ["pit_gg", "results_integrated", "bhav_legacy", "bhav_udiff", "mto",
+                                    "fo_bhav_legacy", "fo_bhav_udiff", "fo_part_oi", "fo_secban", "equity_list", "symbolchange", "namechange"])  # + S1-T13  # + S1-T9 archives
     assert all(e.status == "to_probe" for e in eps.values())
     assert all(e.known_at_rule.strip() for e in eps.values())
 

@@ -76,6 +76,12 @@ class Endpoint:
         return self.rows_path.startswith("@")
 
     @property
+    def is_snapshot(self) -> bool:
+        """S1-T13: a SNAPSHOT file (today's EQUITY_L / symbolchange / namechange): no date in the URL or the file; one window
+        per night, the last completed weekday; the stored body is that night's file."""
+        return self.rows_path == "@csv_snapshot"
+
+    @property
     def group(self) -> str:
         """S1-T10: the backfill group, derived from the anchor host (not a table column: no row_hash changes)."""
         return "bse" if urlsplit(self.anchor_url).hostname in BSE_HOSTS else "nse"

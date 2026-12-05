@@ -143,7 +143,7 @@ def test_shipped_table_has_the_three_archive_endpoints_after_the_existing_ones_a
     from investos.backfill.endpoints import load_endpoints
     eps = load_endpoints(SHIPPED_TABLE)
     order = list(eps)
-    assert order[:10] == list(EXISTING_HASHES) and order[10:] == IDS
+    assert order[:10] == list(EXISTING_HASHES) and order[10:13] == IDS   # S1-T13: seven more rows follow
     for eid, h in EXISTING_HASHES.items():
         assert eps[eid].row_hash() == h, eid
     leg, udi, mto = (eps[i] for i in IDS)
