@@ -23,12 +23,32 @@ default_interval_s = 0.35
 "api.bseindia.com" = 2.5
 "www.rbi.org.in" = 1.0
 "www.sebi.gov.in" = 1.0
+"portal.amfiindia.com" = 1.0
+"www.fpi.nsdl.co.in" = 1.0
 
 [collect]
 # the dedicated address that goes into the User-Agent; a collector refuses to start while it is empty
 contact = "CHANGE-ME@example.invalid"
 timeout_s = 30.0
 max_body_bytes = 536870912
+
+# Government / industry data (spec collect_gov): honest GET adapters, run by `investos collect gov`.
+# daily_cap is the request attempts per IST day for the source; the AMFI history needs about 7,000 requests in all.
+[collect.access.amfi_navall]
+mode = "honest"
+daily_cap = 20
+[collect.access.amfi_navhist]
+mode = "honest"
+daily_cap = 9000
+[collect.access.nsdl_fpi]
+mode = "honest"
+daily_cap = 20
+[collect.access.rbi_rates]
+mode = "honest"
+daily_cap = 20
+[collect.access.sebi_orders]
+mode = "honest"
+daily_cap = 20
 
 # NSE archive feeds are read through the installed Chrome (decision 0002a, access mode real_browser; needs
 # `pip install 'investos[browser]'`). Copy this block, uncommented, into your local config/investos.toml.
