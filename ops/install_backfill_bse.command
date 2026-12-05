@@ -24,5 +24,6 @@ launchctl bootstrap "gui/$(id -u)" "$DEST"
 launchctl print "gui/$(id -u)/$LABEL" | head -5
 
 cd "$REPO"
+export INVESTOS_ROOT="$REPO" INVESTOS_CONFIG="$REPO/config/investos.toml"
 "$VENV/bin/investos" backfill status --group bse
 echo "installed $LABEL: it starts at 18:07 IST every evening."

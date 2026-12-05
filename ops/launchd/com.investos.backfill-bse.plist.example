@@ -27,6 +27,11 @@
   </array>
   <key>WorkingDirectory</key>
   <string>/Users/example/invester_os</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>INVESTOS_ROOT</key><string>/Users/example/invester_os</string>
+    <key>INVESTOS_CONFIG</key><string>/Users/example/invester_os/config/investos.toml</string>
+  </dict>
   <key>StartCalendarInterval</key>
   <dict>
     <key>Hour</key>
