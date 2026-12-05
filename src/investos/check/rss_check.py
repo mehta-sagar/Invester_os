@@ -10,7 +10,7 @@ from investos.acquire.manifest import ManifestError, ManifestStore
 from investos.acquire.registry import waived_adapters
 from investos.acquire.rss import (KEY_RE, CalendarView, FeedTableError, GapLedgerError, RssFeedCollector,
                                   RssNseFeedCollector, collector_class_for, feed_table_path, gaps_path_of,
-                                  judge_feed, latest_due_slot, load_feeds, read_gaps, read_state, slot_start,
+                                  judge_feed, latest_due_slot, load_feed_set, load_feeds, read_gaps, read_state, slot_start,
                                   state_dir_of)
 from investos.core.config import Config
 
@@ -73,7 +73,7 @@ def check_rss(ctx: CheckContext) -> CheckResult:
         return CheckResult(True, "no config/rss_feeds.csv; nothing to check",
                            ("WARNING config/rss_feeds.csv (rss_feeds table) is missing, no feed is polled",))
     try:
-        feeds = load_feeds(table)
+        feeds = load_feed_set(table)
     except FeedTableError as e:
         return CheckResult(False, str(e)[:_MAX_MSG], (str(e),))
     fails: list[str] = []

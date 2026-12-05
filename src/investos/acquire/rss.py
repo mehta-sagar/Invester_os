@@ -35,7 +35,7 @@ from investos.core.config import Config
 from investos.core.notify import Notifier, NullNotifier
 from investos.parse.rss_items import FeedParseError, parse_feed
 
-__all__ = ["FeedRow", "FeedTableError", "load_feeds", "slot_of", "is_poll_slot", "content_digest",
+__all__ = ["FeedRow", "FeedTableError", "load_feeds", "load_feed_set", "feed_interval_min", "NEWS_HOSTS", "slot_of", "is_poll_slot", "content_digest",
            "RssFeedCollector", "RssNseFeedCollector", "collector_class_for", "poll_cycle", "CycleResult", "GapLedgerError", "read_gaps", "read_state",
            "judge_feed", "FeedVerdict", "CalendarView", "feed_table_path", "state_dir_of", "gaps_path_of",
            "slot_start", "latest_due_slot", "KEY_RE", "due_feeds", "ADAPTERS"]
@@ -68,6 +68,11 @@ _MAX_REDIRECT_TEXT = 200
 _OK_OUTCOMES = frozenset({"fetched", "fetched_empty", "skipped"})
 _FAIL_OUTCOMES = frozenset({"unreadable", "incomplete", "not_attempted", "rejected", "missing_holiday"})
 _MAX_LOOKBACK_SLOTS = 96 * 400
+NEWS_TABLE_NAME = "rss_feeds_news.csv"                         # S1-T24: optional second table next to the first
+NEWS_HOSTS = frozenset({"www.business-standard.com", "www.livemint.com", "www.thehindubusinessline.com",
+                        "www.moneycontrol.com", "economictimes.indiatimes.com"})
+_NEWS_INTERVAL_MIN = 30                                        # news hosts are polled on :00 and :30 only
+_BASE_INTERVAL_MIN = 15
 
 
 # --------------------------------------------------------------------------- feed table (R3)
@@ -173,6 +178,30 @@ def load_feeds(path: Path) -> tuple[FeedRow, ...]:
     return tuple(out)
 
 
+def load_feed_set(path: Path) -> tuple[FeedRow, ...]:
+    """The main feed table plus, when present next to it, ``rss_feeds_news.csv`` (S1-T24). Ids and URLs stay unique."""
+    path = Path(path)
+    main = load_feeds(path)
+    extra_path = path.with_name(NEWS_TABLE_NAME)
+    if not extra_path.exists():
+        return main
+    extra = load_feeds(extra_path)
+    seen_ids = {f.feed_id for f in main}
+    seen_urls = {f.url for f in main}
+    for n, f in enumerate(extra, start=2):
+        if f.feed_id in seen_ids:
+            raise _bad(extra_path, n, "feed_id", f"duplicate of a row in {path.name}")
+        if f.url in seen_urls:
+            raise _bad(extra_path, n, "url", f"duplicate of a row in {path.name}")
+    return main + extra
+
+
+def feed_interval_min(feed: FeedRow) -> int:
+    """Minutes between polls: 30 for the news hosts, 15 for everything else (NSE, RBI, SEBI unchanged)."""
+    host = (urlsplit(feed.url).hostname or "").lower()
+    return _NEWS_INTERVAL_MIN if host in NEWS_HOSTS else _BASE_INTERVAL_MIN
+
+
 # --------------------------------------------------------------------------- slots (R2, R9)
 def slot_of(now_utc: datetime) -> str:
     """The IST 15-minute slot of an aware instant: ``YYYYMMDDTHHMM``."""
@@ -201,17 +230,17 @@ def is_poll_slot(slot: str) -> bool:
     return t.hour >= 7 or (t.hour, t.minute) in _OVERNIGHT
 
 
-def latest_due_slot(now: datetime) -> str:
-    """The latest scheduled slot that is at least 10 minutes old at ``now``."""
+def latest_due_slot(now: datetime, interval_min: int = _BASE_INTERVAL_MIN) -> str:
+    """The latest scheduled slot that is at least 10 minutes old at ``now`` (on the feed's interval grid)."""
     t = slot_start(slot_of(now - _ALARM_GRACE))
     for _ in range(32):
-        if is_poll_slot(_slot_str(t)):
+        if is_poll_slot(_slot_str(t)) and t.minute % interval_min == 0:
             return _slot_str(t)
         t -= timedelta(minutes=15)
     return _slot_str(t)
 
 
-def _scheduled_between(after: str, before: str) -> list[str]:
+def _scheduled_between(after: str, before: str, interval_min: int = _BASE_INTERVAL_MIN) -> list[str]:
     """Scheduled slots strictly between two slots (bounded look-back)."""
     out: list[str] = []
     t = slot_start(after) + timedelta(minutes=15)
@@ -219,7 +248,7 @@ def _scheduled_between(after: str, before: str) -> list[str]:
     n = 0
     while t < end and n < _MAX_LOOKBACK_SLOTS:
         s = _slot_str(t)
-        if is_poll_slot(s):
+        if is_poll_slot(s) and t.minute % interval_min == 0:
             out.append(s)
         t += timedelta(minutes=15)
         n += 1
@@ -530,7 +559,7 @@ def judge_feed(feed: FeedRow, state: dict | None, now: datetime, calendar: Calen
     warnings: list[str] = []
     now_ist = now.astimezone(IST)
     # (a) poll_missed
-    due = latest_due_slot(now)
+    due = latest_due_slot(now, feed_interval_min(feed))
     last_ok = state["last_ok_slot"]
     failures = state["consecutive_failures"]
     if failures >= 3:
@@ -602,7 +631,7 @@ def poll_cycle(cfg: Config, *, now: datetime, transport, manifest: ManifestStore
     mono = monotonic or time.monotonic
     sleep = sleeper or time.sleep
     rid = run_id if run_id is not None else log.get_run_id()
-    table = tuple(feeds) if feeds is not None else load_feeds(feed_table_path(cfg))      # FeedTableError aborts
+    table = tuple(feeds) if feeds is not None else load_feed_set(feed_table_path(cfg))      # FeedTableError aborts
     slot = slot_of(now)
     if not force and not is_poll_slot(slot):
         logger.info("slot_not_scheduled", slot=slot)
@@ -695,6 +724,9 @@ class _Cycle:
                 self.log.warning("feed_locked", feed_id=feed.feed_id, reason="cycle already running")
                 return
             state = read_state(sp, feed.feed_id, self.log)
+            if int(self.slot[11:13]) % feed_interval_min(feed):      # off this feed's interval grid (news: :15 and :45)
+                self.not_due += 1
+                return
             if state is not None and state["last_ok_slot"] == self.slot:
                 self.not_due += 1
                 self.finish_feed(feed, sp, state, None)
@@ -718,7 +750,7 @@ class _Cycle:
                 since = state["last_ok_slot"]
                 if state["last_attempt_at"] is not None:           # slots already recorded (failed/missed) are not repeated
                     since = max(since, slot_of(_parse_ts(state["last_attempt_at"])))
-                missed = _scheduled_between(since, self.slot)
+                missed = _scheduled_between(since, self.slot, feed_interval_min(feed))
                 if missed:
                     gap_ok = self.write_gap(feed.feed_id, "missed", missed[0], missed[-1], len(missed),
                                             f"no ok poll between {state['last_ok_slot']} and {self.slot}")
