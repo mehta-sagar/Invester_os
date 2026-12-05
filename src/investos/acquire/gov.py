@@ -537,7 +537,7 @@ def run_smoke(cfg, *, now: datetime, transport, manifest, **ckw) -> dict[str, st
 # --------------------------------------------------------------------------- CLI
 USAGE = ("usage: investos collect gov [--source S] [--daily|--history] [--dry-run] [--max-windows N]\n"
          "       investos collect gov --smoke\n"
-         f"sources: {', '.join(SOURCES)}")
+         f"sources: {', '.join(SOURCES)}, mf, mf_index, amfi_monthly_note, mf_portfolio (S1-T12)")
 
 
 def main(args: list[str], *, notifier=None) -> int:
@@ -563,9 +563,13 @@ def main(args: list[str], *, notifier=None) -> int:
         print(USAGE)
         return 2
     history = "--history" in flags
+    from investos.acquire.gov_mf import MF_HISTORY_SLICE, MF_SOURCES
+    mf_only = source in MF_SOURCES or source == "mf"                 # S1-T12: MF sources run through gov_mf
+    mf_srcs = None if source in (None, "mf") else [source]
     if ("--daily" in flags and history) or ("--smoke" in flags and (flags - {"--smoke"} or source or max_windows)) \
-            or (source is not None and source not in SOURCES) or (max_windows is not None and not history) \
-            or (history and source not in (None, "amfi_navhist")) \
+            or (source is not None and source not in SOURCES and not mf_only) or (max_windows is not None and not history) \
+            or (history and source not in (None, "amfi_navhist") and not mf_only) \
+            or ("--smoke" in flags and mf_only) \
             or (not history and "--smoke" not in flags and source == "amfi_navhist"):
         print(USAGE)
         return 2
@@ -590,6 +594,10 @@ def main(args: list[str], *, notifier=None) -> int:
         return 1
     now = datetime.now(timezone.utc)
     involved = ["amfi_navhist"] if history else ([source] if source else list(SOURCES if "--smoke" in flags else DAILY_SOURCES))
+    if mf_only:
+        involved = [s for s in involved if s in SOURCES]
+    if "--smoke" not in flags and (source is None or mf_only):
+        involved += list(MF_SOURCES)
     try:
         for s in involved:
             AccessState(cfg, s, clock=lambda: now).events()
@@ -604,19 +612,25 @@ def main(args: list[str], *, notifier=None) -> int:
     manifest = ManifestStore.from_config(cfg)
     dry = "--dry-run" in flags
     if history and max_windows is None:
-        max_windows = 5                                  # one hourly slice (spec R10); pass --max-windows N for more
+        max_windows = MF_HISTORY_SLICE if mf_only else 5     # one hourly slice (spec R10); pass --max-windows N for more
     try:
         if "--smoke" in flags:
             for s, v in run_smoke(cfg, now=now, transport=transport, manifest=manifest, notifier=notifier).items():
                 print(f"{s}: {v}")
             return 0
+        if history and mf_only:
+            return _mf_history(cfg, now, transport, manifest, notifier, max_windows, dry, mf_srcs, MF_HISTORY_SLICE)
         if history:
             res = run_history(cfg, now=now, transport=transport, manifest=manifest, notifier=notifier,
                               max_windows=max_windows, dry_run=dry)
             if res is not None:
                 print(f"history: {res.todo_windows} windows / {res.todo_keys} keys left, ran {res.groups_run}, "
                       f"{res.http_calls} requests" + (f", stopped: {res.stopped}" if res.stopped else ""))
+            if source is None:
+                return _mf_history(cfg, now, transport, manifest, notifier, None, dry, None, MF_HISTORY_SLICE)
             return 0
+        if mf_only:
+            return _mf_daily(cfg, now, transport, manifest, notifier, dry, mf_srcs)
         res = run_daily(cfg, now=now, transport=transport, manifest=manifest, notifier=notifier,
                         sources=[source] if source else None, dry_run=dry)
     except GovLedgerError as e:
@@ -627,4 +641,27 @@ def main(args: list[str], *, notifier=None) -> int:
             print(f"daily {s}: {', '.join(r)}")
         else:
             print(f"{s}: {r.status} ({r.http_calls} requests)")
+    if source is None:
+        return _mf_daily(cfg, now, transport, manifest, notifier, dry, None)
+    return 0
+
+
+def _mf_daily(cfg, now, transport, manifest, notifier, dry, sources) -> int:
+    from investos.acquire import gov_mf
+    res = gov_mf.run_mf_daily(cfg, now=now, transport=transport, manifest=manifest, notifier=notifier,
+                              sources=sources, dry_run=dry)
+    for s, r in res.items():
+        if dry:
+            print(f"daily {s}: {', '.join(r)}")
+        else:
+            print(f"{s}: {r.status} ({r.http_calls} requests)")
+    return 0
+
+
+def _mf_history(cfg, now, transport, manifest, notifier, max_files, dry, sources, default_slice) -> int:
+    from investos.acquire import gov_mf
+    res = gov_mf.run_mf_history(cfg, now=now, transport=transport, manifest=manifest, notifier=notifier,
+                                sources=sources, dry_run=dry, max_files=max_files or default_slice)
+    print(f"mf history: {res.todo_keys} files left, ran {res.groups_run}, {res.http_calls} requests"
+          + (f", stopped: {res.stopped}" if res.stopped else ""))
     return 0
