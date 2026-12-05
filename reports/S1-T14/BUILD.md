@@ -13,3 +13,11 @@ Decisions
 Open items for the Orchestrator
 1. If NSE IX or FRED refuse the honest UA on the Mac, GIFT/global need a real-browser variant (a small subclass; spec allows).
 2. The Project doc `research/DATA_COVERAGE_AUDIT.md` was not readable from this session (no Projects tool).
+
+## Fix round (S1-T14F, from REVIEW.md)
+- D1: `_MarketGuard` on both NSE collectors overrides `_gate`: the live clock is checked before each request and again after the host limiter waited; at 08:30 Mon-Fri the run stops (nothing more requested) and `run_option_chain` returns `market_hours`.
+- D2: `run_option_chain(dry_run=True)` builds the plan from the day's stage-1 keys with no collector and no browser (exit 0). `main` refuses a non-dry option-chain run with exit 1 and a message naming the missing `[collect.access.nse_oc_meta|nse_optionchain]` block (daily_cap needed), before any request or browser.
+- D3: module `_now()` is the live clock for collectors (block times, fetched_at, cap date, staleness); `now` only decides the start rules and the day.
+- T1/T2: tests pin `_execute` wiring (profile `chrome-profile-recorders` and not the backfill's, anchor `/option-chain`, allowed hosts within the two NSE www hosts, headless passed) and future-dated chain timestamps. These already held in code; mutations (profile, anchor, future check removed) now fail the new tests.
+- Tests: `tests/unit/acquire/test_collect_recorders_fixes.py` (red commit 0bbe674, then code). Existing test files untouched.
+- Suite: root 3227 passed, 5 skipped; non-root 3230 passed, 2 skipped.
