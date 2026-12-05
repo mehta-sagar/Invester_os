@@ -52,6 +52,8 @@ default_interval_s = 0.35
 "fada.in" = 1.0
 "ibbi.gov.in" = 1.0
 "www.eia.gov" = 1.0
+"www.icra.in" = 2.0
+"www.crisilratings.com" = 2.0
 
 [collect]
 # the dedicated address that goes into the User-Agent; a collector refuses to start while it is empty
@@ -247,6 +249,9 @@ max_body_bytes = 536870912
 # [collect.access.backfill_ind_close_all]
 # mode = "real_browser"
 # daily_cap = 9000
+# [collect.access.backfill_sast_reg29]
+# mode = "real_browser"
+# daily_cap = 9000
 # [collect.access.backfill_probe]
 # mode = "real_browser"
 # daily_cap = 9000
@@ -279,3 +284,21 @@ max_body_bytes = 536870912
 memory_limit = "5GB"
 threads = 4
 temp_directory = "data/canonical/.duckdb_tmp"   # must be inside raw/manifests/canonical/ledger and git-ignored
+
+# Rating rationales (S1-T23, `investos collect ratings`): honest GET, 2.0 s host spacing. ICRA: daily walks new ids upward until
+# 25 consecutive misses (about 40 requests a day), --history walks ids downward, 1500 per hourly run. CRISIL: the newest-100
+# listing once a day (1 request); --pdfs also stores the rationale files it names (up to 150 a day, off by default).
+# [collect.access.icra_rationale]
+# mode = "honest"
+# daily_cap = 1800
+# [collect.access.crisil_listing]
+# mode = "honest"
+# daily_cap = 10
+# [collect.access.crisil_rationale]
+# mode = "honest"
+# daily_cap = 200
+# NSE IPO past issues (S1-T23): one weekly snapshot through real Chrome with the recorders job (`--only ipo_past`; it joins the
+# default recorders run once this block exists). Not before 16:30 IST on weekdays.
+# [collect.access.nse_ipo_past]
+# mode = "real_browser"
+# daily_cap = 5

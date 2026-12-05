@@ -74,3 +74,7 @@ nse_holiday_lots_snapshot,Q,NSE,trading holidays and F&O lot sizes (weekly recor
 ccil_tenor_yields,M,CCIL,tenor-wise indicative G-sec yields (daily recorder),scraper,fetch time of the snapshot,to_verify
 fbil_daily,M,FBIL,reference rates and overnight MIBOR 12M (daily recorder; private research only),api,fetch time of the snapshot,to_verify
 imd_rainfall,M,IMD,district rainfall departure daily (daily recorder; data inline in page),scraper,fetch time of the snapshot,to_verify
+icra_rationales,I,ICRA,rating rationale PDFs by sequential id,bulk_file,rationale publication date (first seen),to_verify
+crisil_rationales,I,CRISIL Ratings,rating rationale listing (newest 100) and rationale files,api,rationale publication date,to_verify
+nse_sast_reg29,J,NSE,SAST Regulation 29 substantial acquisition disclosures,api,broadcast date-time,to_verify
+nse_ipo_past_issues,J,NSE,IPO past issues list (weekly snapshot),api,snapshot date,to_verify

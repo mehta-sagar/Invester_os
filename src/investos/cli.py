@@ -104,6 +104,10 @@ def _collect(args: list[str]) -> int:
         from investos.acquire import gov
         from investos.core.notify import NullNotifier, OsascriptNotifier
         return gov.main(args[1:], notifier=OsascriptNotifier() if sys.platform == "darwin" else NullNotifier())
+    if args and args[0] == "ratings":
+        from investos.acquire import ratings
+        from investos.core.notify import NullNotifier, OsascriptNotifier
+        return ratings.main(args[1:], notifier=OsascriptNotifier() if sys.platform == "darwin" else NullNotifier())
     if args and args[0] == "delisted":
         from investos.acquire import delisted
         from investos.core.notify import NullNotifier, OsascriptNotifier

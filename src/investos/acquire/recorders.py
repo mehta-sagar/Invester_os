@@ -271,7 +271,37 @@ class GlobalClosesCollector(_Recorder):
         return BodyVerdict(Outcome.FETCHED, "", len(lines) - 1)
 
 
-ADAPTERS = (OptionChainMetaCollector, OptionChainCollector, GiftNiftyCollector, GlobalClosesCollector)
+@register_adapter
+class NseIpoPastIssuesCollector(_MarketGuard, _Recorder):
+    """S1-T23: NSE IPO past issues, one JSON snapshot per ISO week (the key names the week, so the daily job asks once a week)."""
+    source = "nse_ipo_past"
+    source_version = "nse-ipo-past-v1"
+    access_mode = AccessMode.REAL_BROWSER
+
+    def _keys(self, rr: RunRange) -> Iterable[str]:
+        out = []
+        for d in self._days(rr):
+            y, w, _ = d.isocalendar()
+            out.append(f"past-issues/{y}-W{w:02d}")
+        return list(dict.fromkeys(out))
+
+    def url(self, key: str) -> str:
+        return f"{NSE_API}/public-past-issues"
+
+    def check_body(self, key: str, resp: Response) -> BodyVerdict:
+        bad = self._http(resp)
+        if bad:
+            return bad
+        obj = _json(resp.body)
+        rows = obj if isinstance(obj, list) else next((v for v in obj.values() if isinstance(v, list)), None) \
+            if isinstance(obj, dict) else None
+        if not rows or not all(isinstance(r, dict) for r in rows):
+            return _unreadable("past issues is not a non-empty list of objects")
+        return BodyVerdict(Outcome.FETCHED, "", len(rows))
+
+
+ADAPTERS = (OptionChainMetaCollector, OptionChainCollector, GiftNiftyCollector, GlobalClosesCollector,
+            NseIpoPastIssuesCollector)
 
 
 # --------------------------------------------------------------------------- runs
@@ -367,6 +397,25 @@ def run_option_chain(cfg, *, now: datetime, browser, manifest, dry_run: bool = F
     return OptionChainResult("complete" if targets else "partial", stages, total)
 
 
+@dataclass(frozen=True)
+class IpoPastResult:
+    status: str                    # complete | aborted | market_hours | dry_run
+    requests: int
+
+
+def run_ipo_past(cfg, *, now: datetime, browser, manifest, dry_run: bool = False, **ckw) -> IpoPastResult:
+    """S1-T23: the weekly IPO past-issues snapshot (a second run in the same ISO week asks nothing)."""
+    ist = _ist(now)
+    if market_hours(ist):
+        return IpoPastResult("market_hours", 0)
+    rr = RunRange(ist.date(), ist.date())
+    if dry_run:
+        return IpoPastResult("dry_run", 0)
+    ckw.setdefault("clock", lambda: _now())
+    res = NseIpoPastIssuesCollector(browser=browser, manifest=manifest, cfg=cfg, **ckw).run(rr)
+    return IpoPastResult("aborted" if res.status == "aborted" else "complete", res.http_calls)
+
+
 def run_gift(cfg, *, now: datetime, transport, manifest, dry_run: bool = False, **ckw) -> dict:
     if _ist(now).weekday() >= 5:
         return {}
@@ -384,11 +433,11 @@ def run_global(cfg, *, now: datetime, transport, manifest, dry_run: bool = False
 
 
 # --------------------------------------------------------------------------- CLI
-ONLY = ("option_chain", "gift_nifty", "global")                  # a run without --only
+ONLY = ("option_chain", "gift_nifty", "global", "ipo_past")      # ipo_past joins the default run only with its access block (S1-T23)
 ONLY_EXTRA = ("nse_snapshots", "india_public")                  # S1-T20 (snapshots.py): own launchd jobs, chosen with --only
-USAGE = "usage: investos collect recorders [--only option_chain|gift_nifty|global|nse_snapshots|india_public] [--dry-run] [--headless]"
+USAGE = "usage: investos collect recorders [--only option_chain|gift_nifty|global|ipo_past|nse_snapshots|india_public] [--dry-run] [--headless]"
 _SOURCES_OF = {"option_chain": ("nse_oc_meta", "nse_optionchain"), "gift_nifty": ("nseix_gift",),
-               "global": ("fred_global",), "nse_snapshots": ("nse_snapshot",),
+               "global": ("fred_global",), "ipo_past": ("nse_ipo_past",), "nse_snapshots": ("nse_snapshot",),
                "india_public": ("ccil_tenor_yields", "fbil_daily", "imd_rainfall")}
 
 
@@ -400,6 +449,8 @@ def _execute(cfg, only: str | None, dry: bool, headless: bool, notifier=None) ->
     notifier = notifier if notifier is not None else NullNotifier()
     manifest = ManifestStore.from_config(cfg)
     chosen = [only] if only else ["global", "gift_nifty", "option_chain"]
+    if not only and getattr(cfg.collect.access.get("nse_ipo_past"), "daily_cap", None) is not None:
+        chosen.append("ipo_past")              # S1-T23: joins the default run only once its access block is in the config
     http = UrllibTransport(max_body_bytes=cfg.collect.max_body_bytes)
     for name in chosen:
         if name == "global":
@@ -423,6 +474,17 @@ def _execute(cfg, only: str | None, dry: bool, headless: bool, notifier=None) ->
             continue
         elif name == "gift_nifty":
             out = run_gift(cfg, now=now, transport=http, manifest=manifest, dry_run=dry, notifier=notifier)
+        elif name == "ipo_past":
+            from investos.acquire.browser import RealBrowserTransport
+            if dry:
+                print(f"ipo_past: {run_ipo_past(cfg, now=now, browser=None, manifest=manifest, dry_run=True).status}")
+                continue
+            with RealBrowserTransport(cfg, allowed_hosts=frozenset({NSE_HOST}), headless=headless,
+                                      profile_name=PROFILE_NAME) as browser:
+                browser.set_anchor(ANCHOR_URL)
+                res = run_ipo_past(cfg, now=now, browser=browser, manifest=manifest, notifier=notifier)
+            print(f"ipo_past: {res.status} ({res.requests} requests)")
+            continue
         else:
             from investos.acquire.browser import RealBrowserTransport
             if dry:
@@ -480,8 +542,8 @@ def main(args: list[str], *, notifier=None) -> int:
         print(f"investos collect recorders: access state unreadable: {e}", file=sys.stderr)
         return 1
     if "--dry-run" not in flags:
-        chosen_now = [only] if only else ONLY
-        need = [x for k in ("option_chain", "nse_snapshots") if k in chosen_now for x in _SOURCES_OF[k]
+        chosen_now = [only] if only else ONLY[:3]
+        need = [x for k in ("option_chain", "nse_snapshots", "ipo_past") if k in chosen_now for x in _SOURCES_OF[k]
                 if getattr(cfg.collect.access.get(x), "daily_cap", None) is None]
         if need:
             print("investos collect recorders: config needs [collect.access.%s] with mode = \"real_browser\" and daily_cap "
