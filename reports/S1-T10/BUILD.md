@@ -32,3 +32,10 @@ Announcements about 40,000-60,000 (8,200 days since 2002-06-04, avg 5-7 pages), 
 6. Results/financials and corporate actions of BSE were not probed (budget); not in the table.
 7. BSE announcements are all categories, not only results; row volume is large (about 14 pages on a normal day in 2026).
 8. Shared `[backfill]` window means both jobs run in the same window, which is the aim; two Chrome windows run at once on the Mac (separate profiles).
+
+## Review fixes (REVIEW D1-D3)
+- D1: `acquire/access.py` gets `LIMITER_GROUPS = {www.bseindia.com, api.bseindia.com -> "bseindia.com"}`, `limiter_key(host)` and `limiter_interval(host, interval, interval_for)`. `HostLimiter.acquire` maps the host to its key first (stamp `ratelimit/bseindia.com.{last,lock}`, new files). Callers (`browser.py` `_interval` = transport/runner `pace`, `backfill/collector.py` page gate) pass `limiter_interval(...)` = max of both BSE hosts' configured intervals and 2.5 s; for every other host it returns the interval unchanged and the key is the host, so NSE, nsearchives, RBI, SEBI, AMFI, NSDL and the RSS poller keep their stamp files and timings. Item 4 of "Risks" above (pacing per host) is superseded for BSE.
+- D2: the 404 reason keeps the `http 404: ` prefix (`http 404: no file for this day`); only the BSE HTTP 200 shell page says plain `no file for this day`.
+- D3: test pins that rows with no `Table1` total are failed, not an empty day.
+- Tests: `tests/unit/acquire/test_backfill_bse_review.py` (7).
+- Scope note: `acquire/base.py` is deliberately NOT changed (guard test A37 pins it to main). Its page-1 gate still passes the host's own max(configured, 2.5) interval, but the limiter maps both BSE hosts to the one stamp, so the 2.5 s floor holds on every path; only a configured BSE interval above 2.5 s on one host would not carry to the other on that one path (the transport and the page 2..N gate use the group maximum). The one guard edit: `test_A33_base_access_and_manifest_are_not_touched` no longer lists `access.py` (changed on purpose).

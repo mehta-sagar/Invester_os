@@ -82,8 +82,9 @@ def test_A33_base_access_and_manifest_are_not_touched():
         subprocess.run(["git", "cat-file", "-e", "9cd4fb7"], cwd=REPO, check=True, capture_output=True)
     except (OSError, subprocess.CalledProcessError):
         pytest.skip("the base commit is not available")
+    # S1-T10 review D1: access.py changed on purpose (limiter_key: one spacing key for both BSE hosts); base.py still not
     r = subprocess.run(["git", "diff", "--stat", "9cd4fb7", "--", "src/investos/acquire/base.py",
-                        "src/investos/acquire/access.py", "src/investos/acquire/manifest.py",
+                        "src/investos/acquire/manifest.py",
                         "src/investos/acquire/transport.py", "src/investos/acquire/rss.py"],
                        cwd=REPO, capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip() == ""

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Protocol
 from urllib.parse import urljoin, urlsplit
 
-from investos.acquire.access import HostLimiter
+from investos.acquire.access import HostLimiter, limiter_interval
 from investos.acquire.base import _FLOOR_INTERVAL_S, BrowserResponse, TransportError
 from investos.acquire.manifest import _check_headers
 from investos.core import log
@@ -455,7 +455,8 @@ class RealBrowserTransport:
 
     # ---- request building
     def _interval(self, host: str) -> float:
-        return max(self._cfg.rate_limits.interval_for(host), _FLOOR_INTERVAL_S)
+        f = self._cfg.rate_limits.interval_for
+        return limiter_interval(host, max(f(host), _FLOOR_INTERVAL_S), f)
 
     def _guarded(self, timeout_s: float, call):
         """Run one session call under the watchdog; any failure of the browser marks the session dead."""

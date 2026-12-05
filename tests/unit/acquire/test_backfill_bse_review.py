@@ -6,7 +6,7 @@ from dataclasses import replace
 
 from _backfill_helpers import day
 from _browser_helpers import fetch_ok
-from test_backfill_groups_bse import API, WWW, Site, bse_env, run_bse, ledger_events
+from test_backfill_groups_bse import API, WWW, Site, bse_env, run_bse, ledger_events, tr_bse
 
 BSE_API_URL = API + "/BseIndiaAPI/api/x"
 BSE_WWW_URL = WWW + "/download/x.csv"
@@ -63,21 +63,24 @@ def test_D1_other_hosts_keep_their_own_key_stamp_file_and_interval(tmp_path):
     stamps = sorted(p.name for p in (tmp_path / "ratelimit").glob("*.last"))
     assert stamps == ["nsearchives.nseindia.com.last", "www.nseindia.com.last", "www.rbi.org.in.last", "www.sebi.gov.in.last"]
     lim.acquire("www.nseindia.com", 2.5)
-    assert clk.sleeps and abs(clk.sleeps[-1] - 2.0) < 1e-6   # same host: its own 2.5 s interval (0.2 + 0.2*3 elapsed)
+    assert clk.sleeps and abs(clk.sleeps[-1] - 1.7) < 1e-6   # same host: its own 2.5 s interval (0.8 s elapsed)
     for h in ["www.nseindia.com", "www.rbi.org.in", "nsearchives.nseindia.com"]:
         assert limiter_interval(h, 3.7, lambda x: 99.0) == 3.7
 
 
 def test_D1_alternating_bse_hosts_through_the_backfill_transport_are_2_5_s_apart(tmp_path):
     e = bse_env(tmp_path, ["bse_announcements"])
-    tr = e.tr()
+    tr = tr_bse(e)
     seen = []
     for url in [BSE_API_URL, BSE_WWW_URL, BSE_API_URL, BSE_WWW_URL]:
         tr.pace(url)
         seen.append(e.mono.t)
     assert all(b - a >= 2.5 - 1e-9 for a, b in zip(seen, seen[1:])), [round(b - a, 2) for a, b in zip(seen, seen[1:])]
+    from investos.acquire.browser import AnchorResult
+    e.driver.anchor_hook = lambda n, url: AnchorResult(200, url)
     e.driver.fetch_hook = lambda n, url: fetch_ok(b"{}", url=url)
     for url in [BSE_API_URL, BSE_WWW_URL, BSE_API_URL, BSE_WWW_URL]:
+        tr.pace(url)
         tr.fetch(url)
     s = e.driver.starts()
     assert len(s) >= 4 and all(b - a >= 2.5 - 1e-9 for a, b in zip(s, s[1:])), [round(b - a, 2) for a, b in zip(s, s[1:])]

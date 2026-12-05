@@ -11,6 +11,7 @@ from math import ceil
 from typing import ClassVar, Iterable, Mapping, Sequence
 from urllib.parse import urldefrag, urlparse
 
+from investos.acquire.access import limiter_interval
 from investos.acquire.base import (AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange, TransportError,
                                    _FLOOR_INTERVAL_S, _Rec, _Stop)
 from investos.backfill.archives import file_rows, parse_file
@@ -152,7 +153,7 @@ class BackfillCollector(Collector):
             # S1-T9 (H4): no file that day: the page is kept as evidence. S1-T10: BSE answers a missing file with
             # HTTP 200 and its own site shell page (probe 5 Dec 2026), recognised by content, never by status alone.
             e = self._store(key, resp.body, url, received_at, final_url, sent)
-            return _Rec(Outcome.FETCHED_EMPTY, "no file for this day", [(e.logical_key, e.sha256)])
+            return _Rec(Outcome.FETCHED_EMPTY, ("http 404: " if resp.status == 404 else "") + "no file for this day", [(e.logical_key, e.sha256)])
         rec = super()._judge(key, url, resp, received_at, final_url, sent)
         if self._page_stop is not None:
             stop, self._page_stop = self._page_stop, None
@@ -210,6 +211,7 @@ class BackfillCollector(Collector):
                         page=pg)
         host = (urlparse(url).hostname or "").lower()
         interval = max(self._cfg.rate_limits.interval_for(host), _FLOOR_INTERVAL_S)
+        interval = limiter_interval(host, interval, self._cfg.rate_limits.interval_for)
         try:
             self._gate(key, host, interval, 1, "")
         except _Stop as s:                                    # D3: the base's _judge swallows exceptions; _judge below re-raises it
