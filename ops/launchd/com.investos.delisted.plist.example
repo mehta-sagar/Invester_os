@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Example only. Official delisted lists (BSE one JSON call, NSE orders page), refreshed weekly on Saturday at 18:20 local
+  (IST) time: the market is closed and the BSE evening window has opened. A refresh whose newest snapshot is under 7 days old
+  makes no request. Install by hand: copy to ~/Library/LaunchAgents with the real paths, run plutil -lint on it, then
+  launchctl bootstrap gui/$(id -u) on the copy. First pull: run the collect delisted command with the full and outside-window flags on a Saturday.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.investos.delisted</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/example/invester_os/.venv/bin/investos</string>
+    <string>collect</string>
+    <string>delisted</string>
+    <string>--refresh</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/example/invester_os</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>INVESTOS_ROOT</key>
+    <string>/Users/example/invester_os</string>
+    <key>INVESTOS_CONFIG</key>
+    <string>/Users/example/invester_os/config/investos.toml</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict><key>Weekday</key><integer>6</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>20</integer></dict>
+  <key>StandardOutPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/delisted.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/delisted.err.log</string>
+</dict>
+</plist>
