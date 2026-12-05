@@ -1,0 +1,123 @@
+--- tests/unit/acquire/test_collect_niftyindices.py	2026-12-05 10:20:01.392549662 +0000
++++ tests/unit/acquire/test_collect_niftyindices.py	2026-12-05 10:23:53.512712102 +0000
+@@ -34,6 +34,8 @@
+             "pepb": "getpepbHistoricaldataDBtoString"}
+ MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+ HEADER = "Company Name,Industry,Symbol,Series,ISIN Code"
++ACCESS = {"nifty_index_history": {"mode": "real_browser", "daily_cap": 400},
++          "nifty_constituents": {"mode": "real_browser", "daily_cap": 120}}
+ 
+ 
+ def dmy(d: date) -> str:
+@@ -77,13 +79,25 @@
+ 
+ @pytest.fixture
+ def e(tmp_path):
+-    env = S1Env(tmp_path, hosts={"www.niftyindices.com": 2.5})
++    env = S1Env(tmp_path, hosts={"www.niftyindices.com": 2.5}, access=ACCESS)
+     env.now = NOW
++    env.shim = env.browser = _AsBrowser(env.transport)
+     return env
+ 
+ 
++class _AsBrowser:
++    """S1-T15B: the collectors are real_browser now; the scripted FakeTransport answers through a fetch(url) shim."""
++    def __init__(self, t):
++        self.t = t
++
++    def fetch(self, url):
++        from investos.acquire.base import BrowserResponse
++        r = self.t.get(url, headers={}, timeout=1.0)
++        return BrowserResponse(r.status, {k.lower(): v for k, v in r.headers.items()}, r.body, getattr(r, "url", "") or url, None)
++
++
+ def kw(e) -> dict:
+-    return dict(transport=e.transport, manifest=e.store, clock=e.clock, monotonic=e.mono, sleeper=e.sleeper,
++    return dict(browser=e.shim, manifest=e.store, clock=e.clock, monotonic=e.mono, sleeper=e.sleeper,
+                 wall_clock=e.wall, hostname=lambda: HOSTNAME)
+ 
+ 
+@@ -99,7 +113,7 @@
+     from investos.acquire.base import AccessMode
+     cls = getattr(mod(), cls_name)
+     assert (cls.source, cls.source_version) == (source, version)
+-    assert cls.access_mode is AccessMode.HONEST and cls.date_keyed is False and cls.date_check_waiver is None
++    assert cls.access_mode is AccessMode.REAL_BROWSER and cls.date_keyed is False and cls.date_check_waiver is None
+     assert cls.archive is False and cls.page_limit is None and dict(cls.extra_headers) == {}
+ 
+ 
+@@ -231,60 +245,7 @@
+     assert run_csv(e, "nifty-50", b"gone", status=404) == "unreadable"
+ 
+ 
+-# ================================================================== T6 transport
+-class _H(BaseHTTPRequestHandler):
+-    log: list = []
+-
+-    def _answer(self):
+-        n = int(self.headers.get("Content-Length") or 0)
+-        body = self.rfile.read(n) if n else b""
+-        _H.log.append({"method": self.command, "path": self.path, "headers": dict(self.headers), "body": body})
+-        out = b"[]"
+-        self.send_response(200)
+-        self.send_header("Content-Type", "text/html")
+-        self.send_header("Content-Length", str(len(out)))
+-        self.end_headers()
+-        self.wfile.write(out)
+-
+-    do_GET = _answer
+-    do_POST = _answer
+-
+-    def log_message(self, *a):
+-        pass
+-
+-
+-@pytest.fixture
+-def server():
+-    _H.log = []
+-    srv = HTTPServer(("127.0.0.1", 0), _H)
+-    t = threading.Thread(target=srv.serve_forever, daemon=True)
+-    t.start()
+-    yield srv.server_address[1]
+-    srv.shutdown()
+-
+-
+-def test_T6_backpage_url_becomes_an_honest_post_and_other_urls_stay_get(server):
+-    m = mod()
+-    t = m.NiftyTransport(allowed_schemes=("http",))
+-    cinfo = "{'name':'NIFTY 50','startDate':'01-Jan-2024','endDate':'31-Jan-2024','indexName':'NIFTY 50'}"
+-    url = f"http://127.0.0.1:{server}/BackPage/getHistoricaldatatabletoString?cinfo={quote(cinfo, safe='')}"
+-    r = t.get(url, headers={"User-Agent": "investos/1 (ops@example.org)", "Accept": "*/*"}, timeout=5)
+-    assert r.status == 200 and r.body == b"[]"
+-    call = _H.log[-1]
+-    assert call["method"] == "POST" and call["path"] == "/BackPage/getHistoricaldatatabletoString"
+-    assert json.loads(call["body"]) == {"cinfo": cinfo}
+-    assert call["headers"]["Content-Type"] == "application/json; charset=UTF-8"
+-    assert call["headers"]["User-Agent"] == "investos/1 (ops@example.org)"
+-    assert "Cookie" not in call["headers"] and "Referer" not in call["headers"]
+-    t.get(f"http://127.0.0.1:{server}/IndexConstituent/ind_nifty50list.csv", headers={"User-Agent": "u"}, timeout=5)
+-    assert _H.log[-1]["method"] == "GET" and _H.log[-1]["body"] == b""
+-
+-
+-def test_T6_plain_get_of_the_base_transport_is_unchanged(server):
+-    from investos.acquire.transport import UrllibTransport
+-    t = UrllibTransport(allowed_schemes=("http",))
+-    t.get(f"http://127.0.0.1:{server}/x?y=1", headers={"User-Agent": "u"}, timeout=5)
+-    assert _H.log[-1]["method"] == "GET" and _H.log[-1]["path"] == "/x?y=1"
++# T6 (honest POST transport) moved to test_collect_niftyindices_browser.py (S1-T15B)
+ 
+ 
+ # ================================================================== T7 .. T10 runs
+@@ -438,9 +399,10 @@
+     monkeypatch.setenv("INVESTOS_ROOT", str(tmp_path))
+     monkeypatch.setenv("INVESTOS_CONFIG", str(tmp_path / "config" / "investos.toml"))
+     m = mod()
+-    monkeypatch.setattr(m.NiftyTransport, "__init__", lambda self, *a, **k: setattr(self, "accept_encoding", "identity"))
++    monkeypatch.setattr(m.NiftyBrowserTransport, "__init__", lambda self, *a, **k: None)
++    monkeypatch.setattr(m.NiftyBrowserTransport, "close", lambda self: None)
+     env.gets = []
+-    monkeypatch.setattr(m.NiftyTransport, "get", lambda self, url, *, headers, timeout: env.gets.append(url) or resp(404, b"x", {}, url))
++    monkeypatch.setattr(m.NiftyBrowserTransport, "fetch", lambda self, url: env.gets.append(url))
+     env.calls = []
+     monkeypatch.setattr(m, "run_daily", lambda cfg, **k: env.calls.append(("daily", k.get("dry_run"))) or {})
+     monkeypatch.setattr(m, "run_history", lambda cfg, **k: env.calls.append(("history", k.get("max_indices"), k.get("dry_run"))) or None)

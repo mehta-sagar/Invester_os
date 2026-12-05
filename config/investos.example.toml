@@ -71,16 +71,19 @@ max_body_bytes = 536870912
 # mode = "honest"
 # daily_cap = 600
 
-# NSE Indices site niftyindices.com (spec collect_niftyindices, S1-T15): honest, run by `investos collect niftyindices`.
+# NSE Indices site niftyindices.com (spec collect_niftyindices, S1-T15, S1-T15B): real Chrome (decision 0002a), run by
+# `investos collect niftyindices`. The honest script was refused by the site (timeouts, 5 Dec 2026), so the job uses the
+# installed Chrome with its own profile chrome-profile-niftyindices, one same-origin in-page request at a time from
+# https://www.niftyindices.com/reports/historical-data, no disguise, stop on a block. Headful: needs Sagar's logged-in Mac.
 # NSE group site: the job never asks Monday to Friday 08:30 to 16:30 IST; spacing 2.5 s. Copy these blocks, uncommented,
 # into your local config/investos.toml. The full history is about 3 x 55 = 165 POST requests (about 8 minutes of
 # spacing, 10 indices per run); a daily run is 3 x 55 history windows plus up to 40 constituent files, about 205
 # requests (about 9 minutes).
 # [collect.access.nifty_index_history]
-# mode = "honest"
+# mode = "real_browser"
 # daily_cap = 400
 # [collect.access.nifty_constituents]
-# mode = "honest"
+# mode = "real_browser"
 # daily_cap = 120
 
 # Day-one recorders (spec collect_recorders): NSE option chain EOD snapshot (real Chrome, shares the NSE limiter, 2.5 s floor),
