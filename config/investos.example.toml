@@ -195,6 +195,19 @@ max_body_bytes = 536870912
 # [collect.access.backfill_bse_bhav_legacy]
 # mode = "real_browser"
 # daily_cap = 9000
+# S1-T21: BSE corporate actions and the GSM / ASM dated lists.
+# [collect.access.backfill_bse_corp_actions]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_bse_gsm]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_bse_asm_long]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_bse_asm_short]
+# mode = "real_browser"
+# daily_cap = 9000
 # [collect.access.backfill_probe_bse]
 # mode = "real_browser"
 # daily_cap = 9000

@@ -123,7 +123,7 @@ class BackfillCollector(Collector):
             n, days = parse_file(ep.rows_path, ep.date_field, resp.body)
         except ValueError as e:
             return BodyVerdict(Outcome.UNREADABLE, str(e))
-        if not ep.is_snapshot and days != {w.start}:       # S1-T13: a snapshot carries no day
+        if ep.day_in_file and days != {w.start}:           # S1-T13: a snapshot carries no day; S1-T21: nor does a list file
             return BodyVerdict(Outcome.UNREADABLE, "date outside window: file carries "
                                + ", ".join(sorted(d.isoformat() for d in days)) + f", window is {w.start}")
         return BodyVerdict(Outcome.FETCHED, record_count=n)
