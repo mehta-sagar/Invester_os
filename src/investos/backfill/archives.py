@@ -15,7 +15,7 @@ from investos.backfill.endpoints import Endpoint, anchor_full, build_url, parse_
 
 __all__ = ["parse_file", "file_rows", "weekdays", "probe_file", "FILE_KINDS"]
 
-FILE_KINDS = ("@zip_csv", "@mto_dat", "@csv", "@zip_csv_named", "@oi_csv", "@ban_txt", "@csv_snapshot", "@ind_close")      # S1-T10: @csv (plain), @zip_csv_named (day in the member name)
+FILE_KINDS = ("@zip_csv", "@mto_dat", "@csv", "@zip_csv_named", "@oi_csv", "@ban_txt", "@csv_snapshot", "@ind_close", "@text_file", "@xls_file")      # S1-T10: @csv (plain), @zip_csv_named (day in the member name)
 _TRADE_DATE_RE = re.compile(r"Trade Date <([^>]*)>")
 _ONE_DAY = timedelta(days=1)
 
@@ -40,6 +40,10 @@ def parse_file(kind: str, date_field: str, body: bytes) -> tuple[int, set[date]]
         return _snapshot(date_field, body)
     if kind == "@ind_close":
         return _ind_close(date_field, body)
+    if kind == "@text_file":
+        return _text_file(body)
+    if kind == "@xls_file":
+        return _xls_file(body)
     raise ValueError(f"unknown file kind {kind!r}")
 
 
@@ -124,6 +128,28 @@ def _ind_close(date_field: str, body: bytes) -> tuple[int, set[date]]:
     if n < IND_CLOSE_MIN_ROWS:
         raise ValueError(f"invalid csv: {n} index rows, fewer than {IND_CLOSE_MIN_ROWS}")
     return n, days
+
+
+def _text_file(body: bytes) -> tuple[int, set[date]]:
+    """S1-T19: a plain csv/dat text file whose columns are not yet proven (short selling, volatility, price bands, surveillance
+    indicator, PE, ...): UTF-8 text, not an HTML page, at least one non-empty line; rows = non-empty lines. It carries no
+    checked day (the set is empty): the day is in the URL, and the 404 page is HTML, so a missing day never passes."""
+    lines = [l for l in _text(body, "text file").splitlines() if l.strip()]
+    if not lines:
+        raise ValueError("invalid text file: no lines")
+    return len(lines), set()
+
+
+_XLS_MAGIC = (b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1", b"PK\x03\x04")       # OLE2 (.xls) and zip (.xlsx saved under an .xls name)
+XLS_MIN_BYTES = 512
+
+
+def _xls_file(body: bytes) -> tuple[int, set[date]]:
+    """S1-T19: an Excel file (category turnover, FII derivative stats), checked by its magic bytes and a size floor; the sheet
+    is not parsed here. Rows = 1 (one workbook); no day inside (the set is empty)."""
+    if not body.startswith(_XLS_MAGIC) or len(body) < XLS_MIN_BYTES:
+        raise ValueError("invalid xls: not an Excel file (magic bytes or size)")
+    return 1, set()
 
 
 _NAME_DAY_RE = re.compile(r"(?<![0-9])([0-9]{2})([0-9]{2})([0-9]{2})(?![0-9])")
@@ -298,7 +324,7 @@ def probe_file(ep: Endpoint, browser, *, clock, now_ist: date, store, report: li
             except ValueError as e:
                 self.req_lines.append(f"- `{key}` {d} {e}")
                 raise _Stop(f"{d}: {e}") from None
-            if not ep.is_snapshot and days_in != {d}:
+            if not ep.is_snapshot and days_in and days_in != {d}:
                 self.req_lines.append(f"- `{key}` {d} dates in file {sorted(days_in)}")
                 raise _Stop(f"{d}: the file carries {sorted(x.isoformat() for x in days_in)}")
             self.store.store(_DEFAULT_SOURCE, body, url=url, source_version="backfill-v1", logical_key=key,
