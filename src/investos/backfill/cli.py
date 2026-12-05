@@ -11,10 +11,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Sequence
 
-USAGE = ("usage: investos backfill status [--json] [--endpoint ID]...\n"
-         "       investos backfill plan [--endpoint ID]...\n"
-         "       investos backfill probe [--outside-window] [--max-requests N] [--endpoint ID]... [--dry-run]\n"
-         "       investos backfill run [--outside-window] [--max-requests N] [--endpoint ID]... [--dry-run]")
+USAGE = ("usage: investos backfill status [--group G] [--json] [--endpoint ID]...\n"
+         "       investos backfill plan [--group G] [--endpoint ID]...\n"
+         "       investos backfill probe [--group G] [--outside-window] [--max-requests N] [--endpoint ID]... [--dry-run]\n"
+         "       investos backfill run [--group G] [--outside-window] [--max-requests N] [--endpoint ID]... [--dry-run]\n"
+         "       G is a backfill group: nse (the default, when the flag is absent) or bse")
 
 _overrides: dict = {}                       # tests inject sleeper, monotonic, wall_clock, manifest, notifier, clock
 
@@ -35,7 +36,7 @@ def _now() -> datetime:
 def _make_browser(cfg):
     """The real transport: the API origin is the one the probe recorded, so the redirect alias follows the site."""
     import importlib.util
-    from investos.backfill.probe import DEFAULT_API_ORIGIN, load_probe_file
+    from investos.backfill.probe import load_probe_file
     from investos.backfill.runner import make_transport
     if importlib.util.find_spec("playwright") is None:
         print("investos backfill: playwright is not installed (pip install 'investos[browser]')", file=sys.stderr)
@@ -45,14 +46,19 @@ def _make_browser(cfg):
         origins = set()
     from investos.cli import _install_sigterm_handler
     _install_sigterm_handler()                              # SIGTERM unwinds through the finally that closes Chrome
-    return make_transport(cfg, api_origin=origins.pop() if len(origins) == 1 else DEFAULT_API_ORIGIN)
+    return make_transport(cfg, api_origin=origins.pop() if len(origins) == 1 else None)
 
 
 def _flags(args: Sequence[str], allowed: set[str], valued: set[str]) -> dict | None:
     out: dict = {}
     it = iter(args)
     for a in it:
-        if a == "--endpoint" and "--endpoint" in allowed:                   # repeatable
+        if a == "--group" and "--group" in allowed and a not in out:          # S1-T10: one backfill group
+            v = next(it, None)
+            if v is None or v.startswith("--"):
+                return None
+            out[a] = v
+        elif a == "--endpoint" and "--endpoint" in allowed:                   # repeatable
             v = next(it, None)
             if v is None or v.startswith("--"):
                 return None
@@ -72,9 +78,9 @@ def _flags(args: Sequence[str], allowed: set[str], valued: set[str]) -> dict | N
 def main(argv: Sequence[str]) -> int:
     args = list(argv)
     sub = args[0] if args else ""
-    specs = {"status": ({"--json", "--endpoint"}, set()), "plan": ({"--endpoint"}, set()),
-             "probe": ({"--outside-window", "--endpoint", "--dry-run"}, {"--max-requests"}),
-             "run": ({"--outside-window", "--endpoint", "--dry-run"}, {"--max-requests"})}
+    specs = {"status": ({"--json", "--endpoint", "--group"}, set()), "plan": ({"--endpoint", "--group"}, set()),
+             "probe": ({"--outside-window", "--endpoint", "--dry-run", "--group"}, {"--max-requests"}),
+             "run": ({"--outside-window", "--endpoint", "--dry-run", "--group"}, {"--max-requests"})}
     if sub not in specs:
         print(USAGE, file=sys.stderr)
         return 2
@@ -82,14 +88,19 @@ def main(argv: Sequence[str]) -> int:
     if flags is None:
         print(USAGE, file=sys.stderr)
         return 2
-    from investos.backfill.endpoints import EndpointTableError, load_endpoints, load_symbols, symbols_path, table_path
+    from investos.backfill.endpoints import EndpointTableError, GROUPS, load_endpoints, load_symbols, symbols_path, table_path
+    if flags.get("--group", "nse") not in GROUPS:
+        print(f"investos backfill {sub}: unknown group {flags['--group']!r}; known: {', '.join(GROUPS)}\n{USAGE}", file=sys.stderr)
+        return 2
+    group = flags.get("--group", "nse")
     from investos.backfill.ledger import LedgerError
     from investos.backfill.probe import ProbeError
     from investos.core.config import ConfigError
     try:
-        cfg = _load_config()
+        from investos.core.config import with_group
+        cfg = with_group(_load_config(), group)
         now = _now()
-        eps = load_endpoints(table_path(cfg.repo_root), today=now.astimezone(_ist()).date())
+        eps = load_endpoints(table_path(cfg.repo_root, group), today=now.astimezone(_ist()).date())
         symbols = load_symbols(symbols_path(cfg.repo_root)) if symbols_path(cfg.repo_root).exists() else None
         if "--endpoint" in flags:
             unknown = [i for i in flags["--endpoint"] if i not in eps]

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Protocol
 from urllib.parse import urljoin, urlsplit
 
-from investos.acquire.access import HostLimiter
+from investos.acquire.access import HostLimiter, limiter_interval
 from investos.acquire.base import _FLOOR_INTERVAL_S, BrowserResponse, TransportError
 from investos.acquire.manifest import _check_headers
 from investos.core import log
@@ -380,7 +380,7 @@ class RealBrowserTransport:
                  clock=None, monotonic=None, wall_clock=None, sleeper=None,
                  reaper: Reaper | None = None, notifier: Notifier | None = None,
                  anchor_for: Callable[[str], str] | None = None, origin_aliases: Mapping[str, str] | None = None,
-                 profile_name: str = "chrome-profile") -> None:
+                 profile_name: str = "chrome-profile", page_for: Mapping[str, str] | None = None) -> None:
         self._cfg = cfg
         self._driver = driver if driver is not None else PlaywrightDriver()
         self._allowed = frozenset(h.lower() for h in allowed_hosts)
@@ -397,6 +397,9 @@ class RealBrowserTransport:
         self._lock_path = state_dir / f"{profile_name}.lock"
         self._anchor_for = anchor_for
         self._aliases = {str(k).lower(): str(v).lower() for k, v in (origin_aliases or {}).items()}
+        # S1-T10: page_for maps the origin of a URL to the origin of the page it is fetched from (an API host called from
+        # its own site page), so such a fetch does not navigate the page again.
+        self._page_for = {str(k).lower(): str(v).lower() for k, v in (page_for or {}).items()}
         self._anchor_url: str | None = None                  # set_anchor: the page this run anchors on
         self._anchor_pending = False
         self._limiter = HostLimiter(state_dir, wall_clock=wall, monotonic=self._mono, sleeper=self._sleep)
@@ -423,7 +426,7 @@ class RealBrowserTransport:
         max_bytes = min(int(cfg.collect.max_body_bytes), MAX_BODY_CAP)
         session = self._ensure_session()
         origin = _origin_of(url)
-        if self._anchor_pending or session.page_origin() != origin:
+        if self._anchor_pending or session.page_origin() != self._page_for.get(origin, origin):
             blocked = self._anchor(session, host, origin, timeout_s, url)
             if blocked is not None:
                 return blocked
@@ -452,7 +455,8 @@ class RealBrowserTransport:
 
     # ---- request building
     def _interval(self, host: str) -> float:
-        return max(self._cfg.rate_limits.interval_for(host), _FLOOR_INTERVAL_S)
+        f = self._cfg.rate_limits.interval_for
+        return limiter_interval(host, max(f(host), _FLOOR_INTERVAL_S), f)
 
     def _guarded(self, timeout_s: float, call):
         """Run one session call under the watchdog; any failure of the browser marks the session dead."""

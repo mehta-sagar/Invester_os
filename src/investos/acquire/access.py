@@ -21,7 +21,7 @@ from investos.core import log
 from investos.core.config import Config
 from investos.core.names import SOURCE_RE as _SOURCE_RE
 
-__all__ = ["AccessStateError", "AccessEvent", "AccessStatus", "AccessState", "clear_halt", "HostLimiter",
+__all__ = ["AccessStateError", "AccessEvent", "AccessStatus", "AccessState", "clear_halt", "HostLimiter", "limiter_key", "limiter_interval",
            "DailyCounter", "check_decision_file", "ist_date", "HALT_THRESHOLD", "HALT_WINDOW_DAYS"]
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -356,6 +356,26 @@ def clear_halt(cfg: Config, source: str, *, decision: str, clock: Callable[[], d
 
 
 # --------------------------------------------------------------------------- limiter (R27)
+# S1-T10 D1: hosts of one organisation share ONE spacing stamp (a request to either host spaces the next to both).
+# Every other host is its own key, so its stamp file and interval are exactly as before.
+LIMITER_GROUPS: dict[str, str] = {"www.bseindia.com": "bseindia.com", "api.bseindia.com": "bseindia.com"}
+GROUP_FLOOR_S = 2.5                                       # the real_browser floor (R28) for a grouped key
+
+
+def limiter_key(host: str) -> str:
+    return LIMITER_GROUPS.get(host, host)
+
+
+def limiter_interval(host: str, interval: float, interval_for: Callable[[str], float]) -> float:
+    """The interval to pass to ``HostLimiter.acquire``: unchanged for an ungrouped host; for a grouped host the largest
+    configured interval of all member hosts, never below the 2.5 s floor."""
+    key = limiter_key(host)
+    if key == host and host not in LIMITER_GROUPS:
+        return interval
+    members = [h for h, k in LIMITER_GROUPS.items() if k == key]
+    return max([interval, GROUP_FLOOR_S] + [interval_for(m) for m in members])
+
+
 class HostLimiter:
     def __init__(self, state_dir: Path, *, wall_clock: Callable[[], float], monotonic: Callable[[], float],
                  sleeper: Callable[[float], None]) -> None:
@@ -365,6 +385,7 @@ class HostLimiter:
 
     def acquire(self, host: str, interval: float) -> None:
         _check_host(host)
+        host = limiter_key(host)
         last_file = self._dir / f"{host}.last"
         with _flock(self._dir / f"{host}.lock", fcntl.LOCK_EX):
             wait_wall = 0.0
