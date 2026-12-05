@@ -7,13 +7,18 @@ the data (``check_body``: json and regular expressions only).
 """
 from __future__ import annotations
 
+import http.client
 import json
 import re
+import socket
+import ssl
 import sys
+import threading
+import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Mapping, Sequence
-from urllib.parse import parse_qs, quote, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from investos.acquire.base import (AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange, TransportError)
 from investos.acquire.gov import (IST, GovLedgerError, HistoryResult, WindowLedger, _BLOCK_REASON, _gap_reasons)
@@ -144,8 +149,56 @@ class NiftyTransport(UrllibTransport):
         body = json.dumps({"cinfo": cinfo[0]}, separators=(",", ":")).encode("utf-8")
         sent = {k: v for k, v in headers.items() if k.lower() not in ("content-type", "content-length", "cookie", "referer")}
         sent["Content-Type"] = "application/json; charset=UTF-8"
-        target = urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
-        return self._send("POST", target, headers=sent, timeout=timeout, body=body, response_url=url)
+        return self._post(parts, url, body, sent, timeout)
+
+    def _post(self, parts, logical_url: str, body: bytes, headers: Mapping[str, str], timeout: float) -> Response:
+        """One POST (http.client, like the base GET): no redirect, no cookie jar, only the given headers plus
+        Host, Content-Length and Connection: close. The whole call is bounded by 4 x timeout."""
+        scheme = parts.scheme.lower()
+        if scheme not in self._schemes or not parts.hostname:
+            raise ValueError(f"URL scheme or host not allowed: {logical_url!r}")
+        deadline = time.monotonic() + 4 * timeout
+        if scheme == "https":
+            conn: http.client.HTTPConnection = http.client.HTTPSConnection(
+                parts.hostname, parts.port, timeout=timeout, context=ssl.create_default_context())
+        else:
+            conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=timeout)
+        expired = threading.Event()
+        timer: threading.Timer | None = None
+        try:
+            try:
+                conn.connect()
+
+                def _expire(sock=conn.sock) -> None:
+                    expired.set()
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                timer = threading.Timer(max(4 * timeout, 0.001), _expire)
+                timer.daemon = True
+                timer.start()
+                conn.putrequest("POST", parts.path, skip_host=False, skip_accept_encoding=True)
+                for name, value in headers.items():
+                    conn.putheader(name, value)
+                conn.putheader("Content-Length", str(len(body)))
+                conn.putheader("Connection", "close")
+                conn.endheaders(body)
+                r = conn.getresponse()
+                raw = self._read_body(r, deadline)
+                status, hdrs = r.status, self._headers(r.getheaders())
+            except (OSError, http.client.HTTPException, UnicodeError, socket.timeout) as e:
+                if expired.is_set():
+                    raise TransportError("timeout: whole request exceeded 4 x timeout") from None
+                raise TransportError(f"{type(e).__name__}: {e}") from None
+        finally:
+            if timer is not None:
+                timer.cancel()
+            conn.close()
+        if expired.is_set():
+            raise TransportError("timeout: whole request exceeded 4 x timeout")
+        body_out, hdrs = self._decode(raw, hdrs)
+        return Response(status=status, headers=hdrs, body=body_out, url=logical_url)
 
 
 # --------------------------------------------------------------------------- collectors
