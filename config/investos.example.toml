@@ -25,6 +25,12 @@ default_interval_s = 0.35
 "www.sebi.gov.in" = 1.0
 "portal.amfiindia.com" = 1.0
 "www.fpi.nsdl.co.in" = 1.0
+"www.amfiindia.com" = 1.0
+"www.sbimf.com" = 1.0
+"mf.nipponindiaim.com" = 1.0
+"www.hdfcfund.com" = 1.0
+"files.hdfcfund.com" = 1.0
+"www.miraeassetmf.co.in" = 1.0
 
 [collect]
 # the dedicated address that goes into the User-Agent; a collector refuses to start while it is empty
@@ -50,6 +56,16 @@ max_body_bytes = 536870912
 # [collect.access.sebi_orders]
 # mode = "honest"
 # daily_cap = 20
+# S1-T12: mutual-fund portfolio files (spec collect_gov, S1-T12 addendum), same job as above.
+# [collect.access.mf_index]
+# mode = "honest"
+# daily_cap = 40
+# [collect.access.amfi_monthly_note]
+# mode = "honest"
+# daily_cap = 40
+# [collect.access.mf_portfolio]
+# mode = "honest"
+# daily_cap = 600
 
 # NSE archive feeds are read through the installed Chrome (decision 0002a, access mode real_browser; needs
 # `pip install 'investos[browser]'`). Copy this block, uncommented, into your local config/investos.toml.
