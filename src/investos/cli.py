@@ -99,7 +99,8 @@ def _collect(args: list[str]) -> int:
     feed table. ``--headless`` only changes how Chrome is started for the NSE feeds; the default is headful."""
     if args and args[0] == "gov":
         from investos.acquire import gov
-        return gov.main(args[1:])
+        from investos.core.notify import NullNotifier, OsascriptNotifier
+        return gov.main(args[1:], notifier=OsascriptNotifier() if sys.platform == "darwin" else NullNotifier())
     if not args or args[0] != "rss":
         print(COLLECT_USAGE)
         return 2

@@ -540,7 +540,7 @@ USAGE = ("usage: investos collect gov [--source S] [--daily|--history] [--dry-ru
          f"sources: {', '.join(SOURCES)}")
 
 
-def main(args: list[str]) -> int:
+def main(args: list[str], *, notifier=None) -> int:
     """Exit 0 ran, 1 start refused (contact, config, access state, bad ledger), 2 usage (spec R7)."""
     source = None
     flags: set[str] = set()
@@ -598,9 +598,9 @@ def main(args: list[str]) -> int:
         return 1
     from investos.acquire.manifest import ManifestStore
     from investos.acquire.transport import UrllibTransport
-    from investos.core.notify import NullNotifier, OsascriptNotifier
+    from investos.core.notify import NullNotifier
     transport = UrllibTransport(max_body_bytes=cfg.collect.max_body_bytes)
-    notifier = OsascriptNotifier() if sys.platform == "darwin" else NullNotifier()
+    notifier = notifier if notifier is not None else NullNotifier()      # the CLI entry wires the macOS notifier
     manifest = ManifestStore.from_config(cfg)
     dry = "--dry-run" in flags
     if history and max_windows is None:

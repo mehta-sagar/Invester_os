@@ -33,22 +33,23 @@ timeout_s = 30.0
 max_body_bytes = 536870912
 
 # Government / industry data (spec collect_gov): honest GET adapters, run by `investos collect gov`.
-# daily_cap is the request attempts per IST day for the source; the AMFI history needs about 7,000 requests in all.
-[collect.access.amfi_navall]
-mode = "honest"
-daily_cap = 20
-[collect.access.amfi_navhist]
-mode = "honest"
-daily_cap = 9000
-[collect.access.nsdl_fpi]
-mode = "honest"
-daily_cap = 20
-[collect.access.rbi_rates]
-mode = "honest"
-daily_cap = 20
-[collect.access.sebi_orders]
-mode = "honest"
-daily_cap = 20
+# Optional: copy these blocks, uncommented, into your local config/investos.toml to cap the requests per IST day
+# (honest mode runs without a block). The AMFI history needs about 7,000 requests in all.
+# [collect.access.amfi_navall]
+# mode = "honest"
+# daily_cap = 20
+# [collect.access.amfi_navhist]
+# mode = "honest"
+# daily_cap = 9000
+# [collect.access.nsdl_fpi]
+# mode = "honest"
+# daily_cap = 20
+# [collect.access.rbi_rates]
+# mode = "honest"
+# daily_cap = 20
+# [collect.access.sebi_orders]
+# mode = "honest"
+# daily_cap = 20
 
 # NSE archive feeds are read through the installed Chrome (decision 0002a, access mode real_browser; needs
 # `pip install 'investos[browser]'`). Copy this block, uncommented, into your local config/investos.toml.
