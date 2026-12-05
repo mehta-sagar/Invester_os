@@ -13,7 +13,7 @@ __all__ = ["register_adapter", "adapters", "waived_adapters"]
 
 _ADAPTER_MODULES = ("investos.acquire.rss", "investos.acquire.gov", "investos.acquire.gov_mf",
                     "investos.acquire.recorders", "investos.acquire.niftyindices",
-                    "investos.acquire.snapshots")
+                    "investos.acquire.snapshots", "investos.acquire.gov_macro")
 _REGISTERED: dict[str, type[Collector]] = {}
 
 

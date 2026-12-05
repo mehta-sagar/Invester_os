@@ -38,6 +38,15 @@ default_interval_s = 0.35
 "www.niftyindices.com" = 2.5
 "liveindexsa.niftyindices.com" = 2.5
 "fred.stlouisfed.org" = 1.0
+# S1-T22 macro / public data (gov_macro): honest GET, 1 request per second per host or slower
+"api.mospi.gov.in" = 1.0
+"eaindustry.nic.in" = 1.0
+"cga.nic.in" = 2.0
+"ppac.gov.in" = 1.0
+"coal.gov.in" = 1.0
+"fada.in" = 1.0
+"ibbi.gov.in" = 1.0
+"www.eia.gov" = 1.0
 
 [collect]
 # the dedicated address that goes into the User-Agent; a collector refuses to start while it is empty
@@ -73,6 +82,38 @@ max_body_bytes = 536870912
 # [collect.access.mf_portfolio]
 # mode = "honest"
 # daily_cap = 600
+# S1-T22: macro / public data (spec: reports/S1-T22/BUILD.md), same job as above. Listing pages are stored daily
+# (macro_index, 5 hosts), new files follow; the history slice is 40 files per hourly call (IBBI alone is about 755 pages).
+# [collect.access.macro_index]
+# mode = "honest"
+# daily_cap = 40
+# [collect.access.mospi_cpi]
+# mode = "honest"
+# daily_cap = 40
+# [collect.access.oea_wpi]
+# mode = "honest"
+# daily_cap = 80
+# [collect.access.cga_accounts]
+# mode = "honest"
+# daily_cap = 80
+# [collect.access.ppac_consumption]
+# mode = "honest"
+# daily_cap = 20
+# [collect.access.coal_msg]
+# mode = "honest"
+# daily_cap = 80
+# [collect.access.amfi_mcap]
+# mode = "honest"
+# daily_cap = 40
+# [collect.access.fada_press]
+# mode = "honest"
+# daily_cap = 120
+# [collect.access.ibbi_pa]
+# mode = "honest"
+# daily_cap = 900
+# [collect.access.eia_wti]
+# mode = "honest"
+# daily_cap = 10
 
 # NSE Indices site niftyindices.com (spec collect_niftyindices, S1-T15, S1-T15B): real Chrome (decision 0002a), run by
 # `investos collect niftyindices`. The honest script was refused by the site (timeouts, 5 Dec 2026), so the job uses the
