@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Example only. AMFI NAV history (84 AMCs x 90-day windows from April 2006, about 7,000 requests): one start per
+  hour and at load. Each start does at most 5 window groups (the CLI default for history; the max-windows option changes it) (about 420 requests, ~8 minutes at 1 s spacing) and
+  resumes from the window ledger (data/ledger/gov/amfi_navhist.windows.jsonl) and the manifest. When nothing is
+  left the command exits 0 doing nothing; unload the job then (launchctl bootout gui/$(id -u)/com.investos.gov-history).
+  A block or the daily cap stops the run; the next IST day continues.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.investos.gov-history</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/example/invester_os/.venv/bin/investos</string>
+    <string>collect</string>
+    <string>gov</string>
+    <string>--history</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/example/invester_os</string>
+  <key>StartInterval</key>
+  <integer>3600</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/gov-history.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/gov-history.err.log</string>
+</dict>
+</plist>
