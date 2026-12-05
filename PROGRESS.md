@@ -18,3 +18,4 @@ Next task: first live RSS poll on the Mac (`investos collect rss --once`) and la
 - 2026-12-05 S1-T9 merged: NSE end-of-day price archives (bhavcopy 1994+, UDiFF 2024-07+, MTO delivery 2003+) as nightly file endpoints, about 13,800 files. URLs verified live 5 Dec. Root 2983, non-root 2986.
 - 2026-12-05 S1-T11 merged: government data collectors (AMFI NAV history 2006+ about 7k requests, daily NAVAll, NSDL FPI, RBI rates, SEBI orders), honest GET; installed via ops/install_gov_job.command with a smoke test. Root 3012.
 - 2026-12-05 S1-T10 merged: BSE backfill group, parallel to NSE (own launchd 18:07). Announcements about 40-60k requests, bhavcopy about 2.8k. Non-root 3085.
+- 2026-12-05 S1-T12 merged: mutual-fund portfolio files for 4 AMCs (SBI 2023+, Nippon 2012+, HDFC and Mirae latest month) and the AMFI monthly note 2018+. No consolidated source exists (58 AMC pages). About 480 files first, then about 170 a month.
