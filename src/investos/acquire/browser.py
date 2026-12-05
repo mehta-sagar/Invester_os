@@ -241,9 +241,9 @@ class _PlaywrightSession:
             return TransportError("network error")
         return TransportError(f"browser failure: {text}")
 
-    def goto_anchor(self, url: str, timeout_s: float) -> AnchorResult:
+    def goto_anchor(self, url: str, timeout_s: float, wait_until: str = "commit") -> AnchorResult:
         try:
-            resp = self._page.goto(url, wait_until="commit", timeout=int(timeout_s * 1000))
+            resp = self._page.goto(url, wait_until=wait_until, timeout=int(timeout_s * 1000))
             status = int(resp.status) if resp is not None else 0
             return AnchorResult(status, str(self._page.url))
         except TransportError:
@@ -418,6 +418,10 @@ class RealBrowserTransport:
         # its own site page), so such a fetch does not navigate the page again.
         self._page_for = {str(k).lower(): str(v).lower() for k, v in (page_for or {}).items()}
         self._anchor_url: str | None = None                  # set_anchor: the page this run anchors on
+        # Fix 5 Dec 2026: a site whose API answers only after its page has finished loading (niftyindices) sets
+        # anchor_wait="load" and a settle; every other transport keeps "commit" and no settle (unchanged calls).
+        self.anchor_wait = "commit"
+        self.anchor_settle_s = 0.0
         self._anchor_pending = False
         self._limiter = HostLimiter(state_dir, wall_clock=wall, monotonic=self._mono, sleeper=self._sleep)
         self._log = log.get_logger("collect.browser")
@@ -526,7 +530,12 @@ class RealBrowserTransport:
         anchor_origin = _origin_of(anchor_url)
         interval = self._interval(host)
         self._limiter.acquire(host, interval)
-        res = self._guarded(timeout_s, lambda: session.goto_anchor(anchor_url, timeout_s))
+        if self.anchor_wait == "commit":
+            res = self._guarded(timeout_s, lambda: session.goto_anchor(anchor_url, timeout_s))
+        else:
+            res = self._guarded(timeout_s, lambda: session.goto_anchor(anchor_url, timeout_s, wait_until=self.anchor_wait))
+        if self.anchor_settle_s > 0:
+            self._sleep(self.anchor_settle_s)
         self._anchor_pending = False
         if res.status in _BLOCK_STATUSES:
             return BrowserResponse(res.status, {}, b"", anchor_url, None)
