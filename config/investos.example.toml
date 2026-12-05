@@ -32,6 +32,8 @@ default_interval_s = 0.35
 "files.hdfcfund.com" = 1.0
 "www.miraeassetmf.co.in" = 1.0
 "www.nseix.com" = 1.0
+"www.niftyindices.com" = 2.5
+"liveindexsa.niftyindices.com" = 2.5
 "fred.stlouisfed.org" = 1.0
 
 [collect]
@@ -68,6 +70,18 @@ max_body_bytes = 536870912
 # [collect.access.mf_portfolio]
 # mode = "honest"
 # daily_cap = 600
+
+# NSE Indices site niftyindices.com (spec collect_niftyindices, S1-T15): honest, run by `investos collect niftyindices`.
+# NSE group site: the job never asks Monday to Friday 08:30 to 16:30 IST; spacing 2.5 s. Copy these blocks, uncommented,
+# into your local config/investos.toml. The full history is about 3 x 55 = 165 POST requests (about 8 minutes of
+# spacing, 10 indices per run); a daily run is 3 x 55 history windows plus up to 40 constituent files, about 205
+# requests (about 9 minutes).
+# [collect.access.nifty_index_history]
+# mode = "honest"
+# daily_cap = 400
+# [collect.access.nifty_constituents]
+# mode = "honest"
+# daily_cap = 120
 
 # Day-one recorders (spec collect_recorders): NSE option chain EOD snapshot (real Chrome, shares the NSE limiter, 2.5 s floor),
 # GIFT Nifty (NSE IX) and FRED global closes (honest GET). Copy these blocks, uncommented, into config/investos.toml.

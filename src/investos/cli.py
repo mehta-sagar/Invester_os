@@ -9,6 +9,7 @@ USAGE = ("usage: investos check [all|manifest|raw|registry|migrations|<name>] [-
          "       investos routine roots [--dry-run] [--branch NAME] [--remote NAME]\n"
          "       investos collect rss --once [--force] [--dry-run] [--headless]\n"
          "       investos collect gov [--source S] [--daily|--history|--smoke] [--dry-run] [--max-windows N]\n"
+         "       investos collect niftyindices [--daily|--history|--smoke] [--dry-run] [--max-indices N]\n"
          "       investos collect recorders [--only option_chain|gift_nifty|global] [--dry-run] [--headless]\n"
          "       investos backfill status [--json] | plan | probe | run [--outside-window] [--max-requests N]")
 
@@ -102,6 +103,10 @@ def _collect(args: list[str]) -> int:
         from investos.acquire import gov
         from investos.core.notify import NullNotifier, OsascriptNotifier
         return gov.main(args[1:], notifier=OsascriptNotifier() if sys.platform == "darwin" else NullNotifier())
+    if args and args[0] == "niftyindices":
+        from investos.acquire import niftyindices
+        from investos.core.notify import NullNotifier, OsascriptNotifier
+        return niftyindices.main(args[1:], notifier=OsascriptNotifier() if sys.platform == "darwin" else NullNotifier())
     if args and args[0] == "recorders":
         from investos.acquire import recorders
         from investos.core.notify import NullNotifier, OsascriptNotifier
