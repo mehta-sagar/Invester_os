@@ -82,6 +82,13 @@ class Endpoint:
         return self.rows_path == "@csv_snapshot"
 
     @property
+    def day_in_file(self) -> bool:
+        """S1-T21: False for a file that carries no day to compare with the window (a snapshot, a `@list_csv` list, and the
+        S1-T19 `@text_file` / `@xls_file` kinds): the day is then the URL's. Every other file kind must carry exactly the
+        window day."""
+        return self.rows_path not in ("@csv_snapshot", "@list_csv", "@text_file", "@xls_file")
+
+    @property
     def group(self) -> str:
         """S1-T10: the backfill group, derived from the anchor host (not a table column: no row_hash changes)."""
         return "bse" if urlsplit(self.anchor_url).hostname in BSE_HOSTS else "nse"

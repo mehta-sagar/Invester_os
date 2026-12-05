@@ -15,7 +15,7 @@ from investos.backfill.endpoints import Endpoint, anchor_full, build_url, parse_
 
 __all__ = ["parse_file", "file_rows", "weekdays", "probe_file", "FILE_KINDS"]
 
-FILE_KINDS = ("@zip_csv", "@mto_dat", "@csv", "@zip_csv_named", "@oi_csv", "@ban_txt", "@csv_snapshot", "@ind_close", "@text_file", "@xls_file")      # S1-T10: @csv (plain), @zip_csv_named (day in the member name)
+FILE_KINDS = ("@zip_csv", "@mto_dat", "@csv", "@zip_csv_named", "@oi_csv", "@ban_txt", "@csv_snapshot", "@ind_close", "@text_file", "@xls_file", "@list_csv")      # S1-T10: @csv (plain), @zip_csv_named (day in the member name)
 _TRADE_DATE_RE = re.compile(r"Trade Date <([^>]*)>")
 _ONE_DAY = timedelta(days=1)
 
@@ -44,6 +44,8 @@ def parse_file(kind: str, date_field: str, body: bytes) -> tuple[int, set[date]]
         return _text_file(body)
     if kind == "@xls_file":
         return _xls_file(body)
+    if kind == "@list_csv":
+        return _list_csv(body)
     raise ValueError(f"unknown file kind {kind!r}")
 
 
@@ -112,6 +114,17 @@ def _snapshot(date_field: str, body: bytes) -> tuple[int, set[date]]:
     if n == 0:
         raise ValueError("invalid csv: no data rows")
     return n, set()
+
+
+def _list_csv(body: bytes) -> tuple[int, set[date]]:
+    """S1-T21: a dated list file whose rows carry no date (BSE GSM / ASM lists, `..._DDMMYYYY.CSV`): the day is in the URL, so
+    the day set is empty and the day check is skipped (``Endpoint.day_in_file``). Text, a non-empty first line (the header),
+    rows = the non-empty lines after it; a header-only list is valid. HTML is refused (the BSE site page is told apart
+    earlier, by content, as a missing day)."""
+    lines = [l for l in _text(body, "list csv").splitlines() if l.strip()]
+    if not lines:
+        raise ValueError("invalid csv: empty file")
+    return len(lines) - 1, set()
 
 
 IND_CLOSE_MIN_ROWS = 20          # the 2012 files hold about 30 index rows, 2026 about 169; fewer is a truncated or wrong file
@@ -324,7 +337,7 @@ def probe_file(ep: Endpoint, browser, *, clock, now_ist: date, store, report: li
             except ValueError as e:
                 self.req_lines.append(f"- `{key}` {d} {e}")
                 raise _Stop(f"{d}: {e}") from None
-            if not ep.is_snapshot and days_in and days_in != {d}:
+            if ep.day_in_file and days_in != {d}:
                 self.req_lines.append(f"- `{key}` {d} dates in file {sorted(days_in)}")
                 raise _Stop(f"{d}: the file carries {sorted(x.isoformat() for x in days_in)}")
             self.store.store(_DEFAULT_SOURCE, body, url=url, source_version="backfill-v1", logical_key=key,
