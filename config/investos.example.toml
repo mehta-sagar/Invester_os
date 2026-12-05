@@ -181,6 +181,37 @@ max_body_bytes = 536870912
 # [collect.access.backfill_ind_close_all]
 # mode = "real_browser"
 # daily_cap = 9000
+# S1-T19: ten NSE daily archive files (nsearchives, same transport as mto)
+# [collect.access.backfill_short_selling]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_cat_turnover]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_cm_volatility]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_fo_volatility]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_fii_stats]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_price_bands]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_band_changes]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_surv_indicator]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_surv_indicator_1]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_pe_detail]
+# mode = "real_browser"
+# daily_cap = 9000
 # [collect.access.backfill_probe]
 # mode = "real_browser"
 # daily_cap = 9000

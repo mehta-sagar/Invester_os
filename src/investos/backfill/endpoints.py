@@ -28,7 +28,7 @@ BSE_API_ORIGIN = "https://api.bseindia.com"         # the announcements API (cal
 BSE_HOSTS = frozenset({"www.bseindia.com", "api.bseindia.com"})
 _ID_RE = re.compile(r"[a-z][a-z0-9_]{0,30}", re.ASCII)
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
-_PLACEHOLDERS = frozenset({"from", "to", "symbol", "yyyy", "mm", "dd", "mon", "yy"})      # yyyy mm dd mon: S1-T9 file endpoints; yy: S1-T10
+_PLACEHOLDERS = frozenset({"from", "to", "symbol", "yyyy", "mm", "dd", "mon", "Mon", "yy"})      # yyyy mm dd mon: S1-T9 file endpoints; yy: S1-T10
 # G9: opt-in pagination. `{page:<total path>}` in api_path, the total path a dotted key path in the response object.
 _PAGE_ANY_RE = re.compile(r"\{page(?::[^{}]*)?\}")
 _PAGE_RE = re.compile(r"\{page:([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)(?:/([0-9]{1,4}))?\}")   # S1-T10: list index segments, /N page size
@@ -304,7 +304,7 @@ def build_url(ep: Endpoint, origin: str, start: date, end: date, *, to_inclusive
     to = end if to_inclusive is not False else end + timedelta(days=1)
     if ep.is_file:                                          # S1-T9: the day placeholders of an archive file URL
         path = (ep.api_path.replace("{yyyy}", f"{start.year:04d}").replace("{yy}", f"{start.year % 100:02d}").replace("{mm}", f"{start.month:02d}")
-                .replace("{dd}", f"{start.day:02d}").replace("{mon}", _MON_UP[start.month - 1]))
+                .replace("{dd}", f"{start.day:02d}").replace("{mon}", _MON_UP[start.month - 1]).replace("{Mon}", _MON_UP[start.month - 1].title()))
         return origin.rstrip("/") + path
     path = ep.api_path.replace("{from}", fmt_date(start, fmt)).replace("{to}", fmt_date(to, fmt))
     path = _PAGE_RE.sub(str(int(page)), path)
