@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Example only; ops/install_recorders.command writes the real one (paths filled in) and bootstraps it.
+  NSE option chain EOD snapshot, Monday to Friday 18:35 local (IST) time, after the 16:30 close and after the backfill job (18:05) has started; both share the host limiter.
+  The command is idempotent: a second run in the same slot makes no request. The environment block is what a launchd job
+  needs to find the repo and the local config.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.investos.recorders-oc</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/example/invester_os/.venv/bin/investos</string>
+    <string>collect</string>
+    <string>recorders</string>
+    <string>--only</string>
+    <string>option_chain</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/example/invester_os</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>INVESTOS_ROOT</key>
+    <string>/Users/example/invester_os</string>
+    <key>INVESTOS_CONFIG</key>
+    <string>/Users/example/invester_os/config/investos.toml</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>35</integer><key>Weekday</key><integer>1</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>35</integer><key>Weekday</key><integer>2</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>35</integer><key>Weekday</key><integer>3</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>35</integer><key>Weekday</key><integer>4</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>35</integer><key>Weekday</key><integer>5</integer></dict>
+  </array>
+  <key>StandardOutPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/recorders-oc.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/recorders-oc.err.log</string>
+</dict>
+</plist>

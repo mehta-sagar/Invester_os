@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Example only; ops/install_recorders.command writes the real one (paths filled in) and bootstraps it.
+  GIFT Nifty (NSE IX) at 08:45, 15:40 and 23:05 local (IST) time, Monday to Friday; the late slot catches the settlement price and combined OI that the site publishes after the close.
+  The command is idempotent: a second run in the same slot makes no request. The environment block is what a launchd job
+  needs to find the repo and the local config.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.investos.recorders-gift</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/example/invester_os/.venv/bin/investos</string>
+    <string>collect</string>
+    <string>recorders</string>
+    <string>--only</string>
+    <string>gift_nifty</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/example/invester_os</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>INVESTOS_ROOT</key>
+    <string>/Users/example/invester_os</string>
+    <key>INVESTOS_CONFIG</key>
+    <string>/Users/example/invester_os/config/investos.toml</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>45</integer><key>Weekday</key><integer>1</integer></dict>
+    <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>45</integer><key>Weekday</key><integer>2</integer></dict>
+    <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>45</integer><key>Weekday</key><integer>3</integer></dict>
+    <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>45</integer><key>Weekday</key><integer>4</integer></dict>
+    <dict><key>Hour</key><integer>8</integer><key>Minute</key><integer>45</integer><key>Weekday</key><integer>5</integer></dict>
+    <dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>40</integer><key>Weekday</key><integer>1</integer></dict>
+    <dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>40</integer><key>Weekday</key><integer>2</integer></dict>
+    <dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>40</integer><key>Weekday</key><integer>3</integer></dict>
+    <dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>40</integer><key>Weekday</key><integer>4</integer></dict>
+    <dict><key>Hour</key><integer>15</integer><key>Minute</key><integer>40</integer><key>Weekday</key><integer>5</integer></dict>
+    <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>5</integer><key>Weekday</key><integer>1</integer></dict>
+    <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>5</integer><key>Weekday</key><integer>2</integer></dict>
+    <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>5</integer><key>Weekday</key><integer>3</integer></dict>
+    <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>5</integer><key>Weekday</key><integer>4</integer></dict>
+    <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>5</integer><key>Weekday</key><integer>5</integer></dict>
+  </array>
+  <key>StandardOutPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/recorders-gift.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/recorders-gift.err.log</string>
+</dict>
+</plist>
