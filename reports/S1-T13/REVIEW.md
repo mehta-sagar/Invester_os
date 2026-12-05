@@ -34,6 +34,6 @@ Head reviewed: bac9ea5 (base main ce55695). Reviewer: fresh review agent.
 
 ## Suites
 - root: 3126 passed, 5 skipped.
-- non-root (claude, HOME=/tmp): 3126 passed, 5 skipped.
+- non-root (claude, HOME=/tmp): 3129 passed, 2 skipped (3 more run as non-root: permission-dependent tests).
 - worktree clean before this file.
 - `git merge-tree --write-tree origin/main HEAD` (main with S1-T10 BSE and S1-T11 gov): clean, rc 0, tree 71cccbdd8b6ee7f27585f34aa024e963ad39111c, no conflicts.
