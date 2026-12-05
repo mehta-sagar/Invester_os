@@ -82,7 +82,7 @@ def test_icra_missing_forms_200_html_204_and_404(e):
     from investos.acquire import ratings
     for miss in (resp(404, b"x"), resp(204, b""), resp(200, b"<html>no report</html>")):
         e.transport.set(ICRA(5), miss)
-        c = ratings.IcraRationaleCollector(ids=[5], **kw(e))
+        c = ratings.IcraRationaleCollector(ids=[5], cfg=e.cfg, **kw(e))
         v = c.check_body("id/5", miss)
         assert v.outcome.value == "missing_holiday"
 
@@ -120,14 +120,14 @@ def test_crisil_listing_url_and_raw_json_stored(e):
     assert ratings.crisil_listing_url(0) == CRISIL_LIST.format(0)
     e.transport.set(CRISIL_LIST.format(0), resp(200, LISTING))
     out = ratings.run_crisil_daily(e.cfg, now=e.now, **kw(e))
-    assert called(e) == [CRISIL_LIST.format(0)] and out["crisil_listing"].status in ("complete", "ok", "partial", "success") or True
+    assert called(e) == [CRISIL_LIST.format(0)]
     entry = e.store.get_by_key("crisil_listing", "listing/2026-11-21/start0")
     assert e.store.read_bytes("crisil_listing", entry.sha256) == LISTING
 
 
 def test_crisil_listing_rejects_non_json_and_deeper_start_key(e):
     from investos.acquire import ratings
-    c = ratings.CrisilListingCollector(starts=(0, 500), **kw(e))
+    c = ratings.CrisilListingCollector(starts=(0, 500), cfg=e.cfg, **kw(e))
     assert c.check_body("listing/2026-11-21/start0", resp(200, b"<html>err</html>")).outcome.value == "unreadable"
     assert c.check_body("listing/2026-11-21/start0", resp(200, b'{"results": []}')).outcome.value == "unreadable"
     from investos.acquire.base import RunRange
@@ -160,7 +160,7 @@ def test_crisil_pdfs_off_by_default_then_stored_once(e):
 
 def test_crisil_pdf_must_be_pdf(e):
     from investos.acquire import ratings
-    c = ratings.CrisilRationaleCollector(docs=ratings.extract_listing_docs(LISTING), **kw(e))
+    c = ratings.CrisilRationaleCollector(docs=ratings.extract_listing_docs(LISTING), cfg=e.cfg, **kw(e))
     assert c.check_body("doc/A_Ltd_RR_1.pdf", resp(200, b"<html>" + b"x" * 5000)).outcome.value == "unreadable"
 
 
