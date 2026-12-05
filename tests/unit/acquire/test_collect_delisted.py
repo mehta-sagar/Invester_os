@@ -94,7 +94,7 @@ def test_bse_check_body(e, body, ok):
     v = c.check_body("snapshot/2026-12-05", Response(status=200, headers={}, body=body, url=BSE_URL))
     assert (v.outcome is Outcome.FETCHED) == ok
     if ok:
-        assert v.rows == 10500
+        assert v.record_count == 10500
 
 
 @pytest.mark.parametrize("body,ok", [(nse_body(), True), (nse_body(n=10), False), (nse_body(title="Access Denied"), False),
@@ -180,7 +180,10 @@ def test_cli_usage_errors():
 
 def test_cli_dry_run_exit0(tmp_path, monkeypatch):
     from investos.acquire import delisted
-    e = S1Env(tmp_path, access=ACCESS, hosts=HOSTS)
+    e = S1Env(tmp_path, contact="me@real.example", access=ACCESS, hosts=HOSTS)
+    for k in list(os.environ):
+        if k.startswith("INVESTOS_"):
+            monkeypatch.delenv(k)
     monkeypatch.setenv("INVESTOS_ROOT", str(tmp_path))
     monkeypatch.setenv("INVESTOS_CONFIG", str(e.toml_path))
     assert delisted.main(["--dry-run"]) == 0
