@@ -505,7 +505,7 @@ def test_A19_example_config_has_gov_blocks():
     assert t["rate_limits"]["hosts"]["portal.amfiindia.com"] >= 1.0
     assert t["rate_limits"]["hosts"]["www.fpi.nsdl.co.in"] >= 1.0
     from investos.core.config import load_config
-    load_config(EXAMPLE_TOML, repo_root=REPO, env={"PATH": os.environ["PATH"]})   # the example still loads (git on PATH)
+    load_config(EXAMPLE_TOML, repo_root=REPO, env=dict(os.environ))  # keep git config (safe.directory) for non-root runs   # the example still loads (git on PATH)
 
 
 def test_A20_plist_examples():
