@@ -22,3 +22,4 @@ Next task: first live RSS poll on the Mac (`investos collect rss --once`) and la
 - 2026-12-05 S1-T13 merged: NSE F&O bhavcopy, participant OI, ban list and identity snapshots (20 NSE endpoints). About 10,800 history requests, about 2 nights.
 - 2026-12-05 S1-T14 merged: day-one recorders (option chain, GIFT Nifty, FRED). Non-root 3220. Install via ops/install_recorders.command.
 - 2026-12-05 S1-T16 merged: official delisted lists (BSE 25,282 rows from Oct 2013 incl. about 1,700 equity delistings; NSE orders page). Weekly job Saturday 17:20 (moved from 18:20: the night jobs hold the Chrome profiles).
+- 2026-12-05 S1-T15 merged: niftyindices, 55 indices with full history in one request each (about 165 POSTs) + constituents with sector. Root 3300.
