@@ -171,7 +171,7 @@ def test_F1g_the_shipped_table_carries_pit_gg_and_results_integrated():
     assert gg.page_url == eps["pit"].page_url and gg.anchor_url == eps["pit"].anchor_url
     assert date(2025, 1, 1) <= gg.start_date <= date(2025, 6, 7)
     ri = eps["results_integrated"]
-    assert ri.api_path == "" and ri.status == "to_probe"
+    assert ri.status == "to_probe"                                       # S1-T8G G9: the api_path is now known
     assert len(eps) == 10 and all(x.status == "to_probe" for x in eps.values())
 
 

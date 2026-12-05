@@ -22,6 +22,10 @@ NSE_HOSTS = frozenset({"www.nseindia.com", "www.nseindia.in"})
 _ID_RE = re.compile(r"[a-z][a-z0-9_]{0,30}", re.ASCII)
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
 _PLACEHOLDERS = frozenset({"from", "to", "symbol"})
+# G9: opt-in pagination. `{page:<total path>}` in api_path, the total path a dotted key path in the response object.
+_PAGE_ANY_RE = re.compile(r"\{page(?::[^{}]*)?\}")
+_PAGE_RE = re.compile(r"\{page:([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}")
+_SIZE_RE = re.compile(r"[?&]size=([0-9]{1,4})(?![0-9])")
 _FORMATS = {"DD-MM-YYYY": "%d-%m-%Y", "YYYY-MM-DD": "%Y-%m-%d"}
 MIN_START = date(1990, 1, 1)
 _SYMBOL_RE = re.compile(r"[A-Z0-9][A-Z0-9&_.-]{0,19}", re.ASCII)
@@ -59,6 +63,20 @@ class Endpoint:
     def source(self) -> str:
         return "backfill_" + self.endpoint_id
 
+    @property
+    def total_path(self) -> str | None:
+        """The key path of the row total in a paginated endpoint's response, None when the row is not paginated."""
+        m = _PAGE_RE.search(self.api_path)
+        return m.group(1) if m else None
+
+    @property
+    def page_size(self) -> int | None:
+        """The literal page size (`size=N` of api_path) of a paginated endpoint, None otherwise."""
+        if self.total_path is None:
+            return None
+        m = _SIZE_RE.search(self.api_path)
+        return int(m.group(1)) if m else None
+
     def cells(self) -> list[str]:
         return [self.endpoint_id, self.page_url, self.anchor_url, self.api_path, self.params, self.date_format,
                 {True: "yes", False: "no", None: ""}[self.to_inclusive], str(self.max_window_days),
@@ -86,6 +104,21 @@ def _check_placeholders(text: str, where: str) -> None:
         raise EndpointTableError(f"{where}: unbalanced brace")
 
 
+def _check_paging(c: dict, where: str) -> str:
+    """The api_path without its pagination placeholder (G9); EndpointTableError when the placeholder is malformed."""
+    path = c["api_path"]
+    found = _PAGE_ANY_RE.findall(path)
+    if not found:
+        return path
+    if len(found) != 1 or _PAGE_RE.fullmatch(found[0]) is None:
+        raise EndpointTableError(f"{where} api_path: pagination needs exactly one {{page:<total path>}} placeholder")
+    if _SIZE_RE.search(path) is None:
+        raise EndpointTableError(f"{where} api_path: pagination needs a literal size=<N> (1-4 digits)")
+    if not c["rows_path"]:
+        raise EndpointTableError(f"{where}: pagination needs a rows_path")
+    return _PAGE_ANY_RE.sub("", path)
+
+
 def _check_path(value: str, where: str, *, anchor: bool) -> None:
     if value.startswith("/") and not value.startswith("//"):
         if "://" in value or "\\" in value:
@@ -107,7 +140,7 @@ def _parse_row(cells: list[str], line: int, today: date | None) -> Endpoint:
     if c["api_path"] or c["status"] not in ("to_probe", "disabled"):
         _check_path(c["api_path"], f"{where} api_path", anchor=False)
     _check_placeholders(c["params"], f"{where} params")
-    _check_placeholders(c["api_path"], f"{where} api_path")
+    _check_placeholders(_check_paging(c, where), f"{where} api_path")
     if c["date_format"] not in _FORMATS:
         raise EndpointTableError(f"{where}: date_format must be one of {', '.join(_FORMATS)}")
     incl = {"yes": True, "no": False, "": None}.get(c["to_inclusive"], "bad")
@@ -225,11 +258,13 @@ def fmt_date(d: date, date_format: str) -> str:
 
 
 def build_url(ep: Endpoint, origin: str, start: date, end: date, *, to_inclusive: bool | None = True,
-              date_format: str | None = None, symbol: str | None = None) -> str:
-    """origin + api_path with {from}/{to} formatted; an exclusive `to` is requested as end + 1 (R11)."""
+              date_format: str | None = None, symbol: str | None = None, page: int = 1) -> str:
+    """origin + api_path with {from}/{to} formatted; an exclusive `to` is requested as end + 1 (R11).
+    ``page`` fills the `{page:<total path>}` placeholder of a paginated row (G9)."""
     fmt = date_format or ep.date_format
     to = end if to_inclusive is not False else end + timedelta(days=1)
     path = ep.api_path.replace("{from}", fmt_date(start, fmt)).replace("{to}", fmt_date(to, fmt))
+    path = _PAGE_RE.sub(str(int(page)), path)
     if symbol is not None:
         quoted = quote(symbol, safe="")
         if "{symbol}" in path:

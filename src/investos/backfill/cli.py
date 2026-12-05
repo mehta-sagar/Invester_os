@@ -147,6 +147,7 @@ def _dry_run(sub: str, cfg, eps, now) -> int:
     """F5: say what would be handled; no browser, no request, no write."""
     from investos.backfill.ledger import WindowLedger
     from investos.backfill.probe import load_probe, unusable_reason
+    from investos.backfill.planner import effective_cap
     from investos.backfill.runner import make_plan, ordered, survey
     ist = now.astimezone(_ist())
     for ep in (ordered(eps) if sub == "run" else eps.values()):
@@ -160,7 +161,8 @@ def _dry_run(sub: str, cfg, eps, now) -> int:
             continue
         plan = make_plan(cfg, ep, probe, WindowLedger(cfg, ep.endpoint_id, clock=lambda: now), ist.date(),
                          calendar=_calendar(cfg), write=False)
-        sv = survey(plan, WindowLedger(cfg, ep.endpoint_id, clock=lambda: now), ist.date().isoformat())
+        sv = survey(plan, WindowLedger(cfg, ep.endpoint_id, clock=lambda: now), ist.date().isoformat(),
+                    cap=effective_cap(ep, probe))
         print(f"{ep.endpoint_id:<18} {len(sv.pending)} pending windows")
     return 0
 

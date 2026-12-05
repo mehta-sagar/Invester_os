@@ -1,0 +1,9 @@
+# results_integrated endpoint (read from NSE's own page network log, 4 Dec 2026; not guessed)
+Source: Orchestrator, Mac browser, page `/companies-listing/corporate-integrated-filing?integratedType=integratedfilingfinancials`, the 1W button.
+- Request: `/api/integrated-filing-results?index=equities&from_date=27-11-2026&to_date=04-12-2026&period_ended=all&type=Integrated%20Filing-%20Financials&page=1&size=20` (200). Date format DD-MM-YYYY; 1W sends 7 days inclusive of both ends.
+- Response: object `{data:[...], size, page, totalCount}`, rows_path `data`. PAGINATED: 23-30 Nov 2026 totalCount 21 with 20 rows on page 1; 7-14 Jul 2025 totalCount 94 with 20 on page 1. The response echoes page 0 although page=1 was sent.
+- Row fields: attFileSize, audited, broadcast_Date, cmName, consolidated, creation_Date, diff, ixbrl, ixbrlFileSize, pdf_attach, qe_Date, revised_Date, revision_Remark, seq_Id, smName, symbol, type, type_Sub (Original|Revision), xbrl, xbrlFileSize. Dates: qe_Date "30-SEP-2026" (quarter end), broadcast_Date "14-Jul-2025 20:50:15" (null on a Nov 2026 revision row), creation_Date "30-Nov-2026 13:05:48" (always set in the samples), revised_Date (null on originals).
+- Not tested (do not assume): larger size values, windows longer than 7 days, other period_ended values.
+- Needs (spec G9): all pages of a window fetched, each page's raw bytes stored, window complete only when rows received == totalCount (a mismatch is a failure, not truncation); generic opt-in pagination via `{page:totalCount}` in api_path plus `size=N`; each page counts against the nightly budget; the echoed page is not relied on.
+- known_at: broadcast_Date if present, else creation_Date (IST). start_date floor 2024-01-01; the probe finds the earliest. Old `results` end_date: left to G6.
+- Which date field the API filters on is NOT known (qe_Date is outside any window; broadcast_Date is null on revisions): the probe decides by G3b, the CSV `date_field` stays empty.

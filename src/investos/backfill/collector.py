@@ -5,18 +5,23 @@ them. ``check_body`` looks inside a body only to confirm it is JSON of the probe
 ``rows_path`` and to read each row's date field for the in-file date check; it never changes, drops or de-duplicates a row."""
 from __future__ import annotations
 
+import hashlib
 import json
+from math import ceil
 from typing import ClassVar, Iterable, Mapping, Sequence
+from urllib.parse import urldefrag, urlparse
 
-from investos.acquire.base import AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange
+from investos.acquire.base import (AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange, TransportError,
+                                   _FLOOR_INTERVAL_S, _Stop)
 from investos.backfill.endpoints import Endpoint, build_url, parse_day
 from investos.backfill.ledger import WindowKey
 from investos.backfill.planner import symbol_parts
 
-__all__ = ["BackfillCollector", "make_collector_class", "rows_of", "NOT_JSON"]
+__all__ = ["BackfillCollector", "make_collector_class", "rows_of", "NOT_JSON", "total_of", "window_rows", "MAX_PAGES"]
 
 NOT_JSON = "not json rows"
 ROUND_COUNTS = frozenset({100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000})     # F4: suspicious without a probed cap
+MAX_PAGES = 200                                       # G9: a window that claims more pages than this is a failure, not a crawl
 
 
 def rows_of(body: bytes, rows_path: str) -> list:
@@ -31,6 +36,25 @@ def rows_of(body: bytes, rows_path: str) -> list:
     if not isinstance(cur, list):
         raise ValueError(f"{NOT_JSON}: no row list " + (f"at {rows_path!r}" if rows_path else "at the top level"))
     return cur
+
+
+def total_of(body: bytes, total_path: str) -> int:
+    """G9: the row total a paginated response states at the dotted key path ``total_path``. ValueError when it has none."""
+    try:
+        cur = json.loads(body)
+    except (ValueError, UnicodeError):
+        raise ValueError(f"{NOT_JSON}: the body is not JSON") from None
+    for part in total_path.split("."):
+        cur = cur.get(part) if isinstance(cur, dict) else None
+    if isinstance(cur, bool) or not isinstance(cur, int) or cur < 0:
+        raise ValueError(f"no row total at {total_path!r}")
+    return cur
+
+
+def window_rows(ep: Endpoint, rows_path: str, body: bytes) -> int:
+    """The row count of a stored window: the response's total for a paginated endpoint (G9), else the rows in the body."""
+    rows = rows_of(body, rows_path)
+    return len(rows) if ep.total_path is None else total_of(body, ep.total_path)
 
 
 class BackfillCollector(Collector):
@@ -61,25 +85,123 @@ class BackfillCollector(Collector):
             rows = rows_of(resp.body, p.rows_path)
         except ValueError as e:
             return BodyVerdict(Outcome.UNREADABLE, str(e))
-        # F4: with no probed cap, a round count of 100 or more is read as a silent truncation: the base then treats the
-        # window as at its page limit (split, or unsplittable at one day). The limit is set per window.
+        if self._ep.total_path is not None:
+            self.page_limit = None                         # G9: a page size is never a row cap
+            return self._check_paged(key, w, rows, resp)
+        # F4: with no probed or table cap, a round count of 100 or more is read as a silent truncation: the base then
+        # treats the window as at its page limit (split, or unsplittable at one day). The limit is set per window.
         n = len(rows)
-        self.page_limit = n if p.row_cap is None and n >= 100 and n in ROUND_COUNTS else type(self).page_limit
+        no_cap = p.row_cap is None and self._ep.row_cap is None
+        self.page_limit = n if no_cap and n >= 100 and n in ROUND_COUNTS else type(self).page_limit
         if not rows:
             return BodyVerdict(Outcome.FETCHED_EMPTY, record_count=0)
-        if p.date_field and p.mode != "per_company":
-            for row in rows:
-                day = parse_day(row.get(p.date_field)) if isinstance(row, Mapping) else None
-                if day is None:
-                    return BodyVerdict(Outcome.UNREADABLE, f"row without a usable {p.date_field} value")
-                if not w.start <= day <= w.end:
-                    return BodyVerdict(Outcome.UNREADABLE,
-                                       f"date outside window: {day} not in {w.start}..{w.end}")
+        bad = self._dates_outside(w, rows)
+        if bad:
+            return BodyVerdict(Outcome.UNREADABLE, bad)
         return BodyVerdict(Outcome.FETCHED, record_count=len(rows))
+
+    def _dates_outside(self, w: WindowKey, rows: list) -> str:
+        """The in-file date check (R8a): "" when every row's date field lies in the window, else the reason."""
+        p = self._probe
+        if not p.date_field or p.mode == "per_company":
+            return ""
+        for row in rows:
+            day = parse_day(row.get(p.date_field)) if isinstance(row, Mapping) else None
+            if day is None:
+                return f"row without a usable {p.date_field} value"
+            if not w.start <= day <= w.end:
+                return f"date outside window: {day} not in {w.start}..{w.end}"
+        return ""
+
+    _page_stop: _Stop | None = None
+
+    def _judge(self, key, url, resp, received_at, final_url, sent):
+        """D3: a daily-cap or access-state refusal on page n >= 2 aborts the run like the same refusal on page 1 (no
+        `failed` line for the window): the base's `_judge` turns exceptions of `check_body` into UNREADABLE, so the stop
+        is kept aside and raised here, where `_do_key` handles it."""
+        self._page_stop = None
+        rec = super()._judge(key, url, resp, received_at, final_url, sent)
+        if self._page_stop is not None:
+            stop, self._page_stop = self._page_stop, None
+            raise stop
+        return rec
+
+    # ---- G9: paginated windows
+    def _check_paged(self, key: str, w: WindowKey, rows: list, resp: Response) -> BodyVerdict:
+        """Fetch pages 2..N of the window through the same transport (same gate, spacing and night budget), accept only
+        when the rows of all pages equal the stated total and no two pages are identical, then store pages 2..N under
+        ``<key>/p<n>``. Page 1 is stored by the base afterwards, so its key is what a re-run skips on."""
+        ep = self._ep
+        try:
+            total = total_of(resp.body, ep.total_path)
+        except ValueError as e:
+            return BodyVerdict(Outcome.UNREADABLE, str(e))
+        pages = ceil(total / ep.page_size)
+        if pages > MAX_PAGES:
+            return BodyVerdict(Outcome.UNREADABLE, f"totalCount {total} needs {pages} pages (more than {MAX_PAGES})")
+        bodies, rows_n, extra = [resp.body], len(rows), []
+        bad = self._dates_outside(w, rows)
+        for pg in range(2, pages + 1):
+            if bad:
+                break                                      # no more requests for a window that is already failed
+            got = self._fetch_page(key, w, pg)
+            if isinstance(got, str):
+                return BodyVerdict(Outcome.UNREADABLE, got)
+            body, rec = got
+            try:
+                prows = rows_of(body, self._probe.rows_path)
+            except ValueError as e:
+                return BodyVerdict(Outcome.UNREADABLE, f"page {pg}: {e}")
+            bad = self._dates_outside(w, prows)
+            bodies.append(body)
+            rows_n += len(prows)
+            extra.append((pg, body, rec))
+        if bad:
+            return BodyVerdict(Outcome.UNREADABLE, bad)
+        if len({hashlib.sha256(b).hexdigest() for b in bodies}) < len(bodies):
+            return BodyVerdict(Outcome.UNREADABLE, f"identical pages: {len(bodies)} pages for totalCount {total}, "
+                                                   "two of them have the same bytes (page parameter ignored?)")
+        if rows_n != total:
+            return BodyVerdict(Outcome.UNREADABLE, f"page count mismatch: totalCount {total}, rows received {rows_n} "
+                                                   f"in {len(bodies)} page(s)")
+        for pg, body, (url, received_at, final_url, sent) in extra:
+            self._store(f"{key}/p{pg}", body, url, received_at, final_url, sent)
+        return BodyVerdict(Outcome.FETCHED if total else Outcome.FETCHED_EMPTY, record_count=total)
+
+    def _fetch_page(self, key: str, w: WindowKey, pg: int):
+        """One more page of a window: (body, (url, received_at, final_url, sent)), or a reason string when it failed."""
+        p = self._probe
+        url = build_url(self._ep, self._origin, w.start, w.end, to_inclusive=p.to_inclusive, date_format=p.date_format,
+                        page=pg)
+        host = (urlparse(url).hostname or "").lower()
+        interval = max(self._cfg.rate_limits.interval_for(host), _FLOOR_INTERVAL_S)
+        try:
+            self._gate(key, host, interval, 1, "")
+        except _Stop as s:                                    # D3: the base's _judge swallows exceptions; _judge below re-raises it
+            self._page_stop = s
+            return s.reason
+        self._calls += 1
+        try:
+            br = self._browser.fetch(url)
+        except TransportError as e:
+            return f"transport error on page {pg}: {e}"
+        received_at = self._clock()
+        blocked = self._block_reason(Response(br.status, br.headers, br.body, url))
+        if blocked is not None:
+            reason, fields = blocked
+            self._record_block(key, host, reason, fields)
+            return reason
+        if not 200 <= br.status <= 299:
+            return f"page {pg}: http {br.status}"
+        if urldefrag(br.final_url)[0] != urldefrag(url)[0]:
+            return f"page {pg}: redirected to {br.final_url}"
+        sent = dict(br.request_headers) if br.request_headers is not None else None
+        return bytes(br.body), (url, received_at, br.final_url, sent)
 
 
 def make_collector_class(ep: Endpoint, probe) -> type[Collector]:
-    """One class per endpoint: source `backfill_<id>`, real_browser, page_limit = the probed row cap (None when none)."""
+    """One class per endpoint: source `backfill_<id>`, real_browser, page_limit = the probed row cap, else the table cap (G7; None when none)."""
     return type(f"Backfill_{ep.endpoint_id}", (BackfillCollector,), {
         "source": ep.source, "source_version": "backfill-v1", "access_mode": AccessMode.REAL_BROWSER,
-        "page_limit": probe.row_cap, "archive": False, "date_keyed": False, "_ep": ep, "_probe": probe})
+        "page_limit": probe.row_cap if probe.row_cap is not None else ep.row_cap,
+        "archive": False, "date_keyed": False, "_ep": ep, "_probe": probe})

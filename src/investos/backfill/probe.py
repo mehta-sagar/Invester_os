@@ -10,13 +10,14 @@ import json
 import os
 import socket
 import tempfile
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
 from investos.acquire.base import TransportError
+from investos.backfill.collector import total_of
 from investos.backfill.endpoints import (MIN_START, Endpoint, anchor_full, build_url, has_time, parse_day)
 from investos.backfill.ledger import ledger_dir
 from investos.core.config import Config
@@ -51,6 +52,10 @@ class _Stop(Exception):
     """This endpoint cannot be measured further: needs_review with the reason."""
 
 
+class _TransportStop(_Stop):
+    """G1: a request failed at the transport (not an HTTP status) even after one session refresh."""
+
+
 class _NoRecentRows(_Stop):
     """The recent windows hold no rows: the era of this endpoint may have ended (F1d)."""
 
@@ -78,9 +83,11 @@ class ProbeResult:
     depth: int | None = None
     symbol_source: str = ""
     last_date_with_data: date | None = None
+    inconclusive: bool = field(default=False, compare=False)       # G2: only a transport stop; never written to probe.json
 
     def to_json(self) -> dict:
         d = asdict(self)
+        d.pop("inconclusive")
         d["earliest_date"] = self.earliest_date.isoformat()
         d["last_date_with_data"] = None if self.last_date_with_data is None else self.last_date_with_data.isoformat()
         d["reasons"] = list(self.reasons)
@@ -271,6 +278,7 @@ class _Probe:
             probe_id, k = f"{stamp}-{k}", k + 1
         self.probe_id = probe_id
         self.findings: dict = {}
+        self.inconclusive = False
 
     # ---- one request
     def get(self, s: date | None, e: date | None, *, fresh: bool = False, symbol: str | None = None) -> _Got:
@@ -288,7 +296,7 @@ class _Probe:
         try:
             resp = self.browser.fetch(url)
         except TransportError as te:
-            raise _Stop(str(te)) from None
+            resp = self._refresh_and_retry(url, te)
         if resp.status in BLOCK_STATUSES:
             if self.on_block is not None:
                 self.on_block(url, resp.status)
@@ -307,11 +315,36 @@ class _Probe:
         if parsed is None:
             self.req_lines.append(f"- `{key}` {window} not json rows")
             raise _Stop("not json rows: the body is not JSON holding a row list")
-        got = _Got(len(parsed[1]), parsed[1], bytes(resp.body), key, window)
+        n = len(parsed[1])
+        if self.ep.total_path is not None:                  # G9: a paged endpoint's count is its total, page 1 only
+            try:
+                n = total_of(resp.body, self.ep.total_path)
+            except ValueError as e:
+                self.req_lines.append(f"- `{key}` {window} {e}")
+                raise _Stop(f"not json rows: {e}") from None
+        got = _Got(n, parsed[1], bytes(resp.body), key, window)
         self.req_lines.append(f"- `{key}` {window} rows {got.n}")
         self.max_n = max(self.max_n, got.n)
         self.cache[ck] = got
         return got
+
+    def _refresh_and_retry(self, url: str, first: TransportError):
+        """G1 (the F10 mechanism of the run): a transport error re-anchors the endpoint page once and retries the same
+        URL once, both through the gated transport (they count in the night budget); a second failure stops the endpoint."""
+        set_anchor = getattr(self.browser, "set_anchor", None)
+        if set_anchor is None:
+            raise _TransportStop(str(first)) from None
+        if self.n >= self.limit:
+            raise _Stop(f"request limit {self.limit} reached")
+        self.n += 1                                          # D4: the retry is a request of this endpoint's limit
+        try:
+            set_anchor(anchor_full(self.ep))
+            pace = getattr(self.browser, "pace", None)
+            if pace is not None:
+                pace(url)
+            return self.browser.fetch(url)
+        except TransportError as te:
+            raise _TransportStop(str(te)) from None
 
     # ---- helpers on rows
     def day_count(self, got: _Got, d: date) -> int:
@@ -327,6 +360,7 @@ class _Probe:
     def shape_and_inclusivity(self) -> date:
         self._anchor()
         d = _prev_weekday(self.today - timedelta(days=3))
+        cap, capped_day = self.ep.row_cap, None                   # G4: the TABLE cap (the ladder runs later)
         for attempt in range(3):
             self.incl = True
             w0 = self.get(d, d)
@@ -341,9 +375,13 @@ class _Probe:
                 d = _prev_weekday(d - _ONE_DAY)
                 continue
             if not self.date_field:
-                self._pick_date_field(first)
+                self._pick_date_field(first, ((w0, d, d), (a, d - _ONE_DAY, d), (b, d, d + _ONE_DAY)))
                 if not self.date_field:
                     raise _Stop("no date field: no value of the first row looks like a date")
+            if cap is not None and max(w0.n, a.n, b.n) >= cap:
+                capped_day = capped_day or d                      # G4: a capped day cannot decide inclusivity
+                d = _prev_weekday(d - _ONE_DAY)
+                continue
             c0, ad, bd = self.day_count(w0, d), self.day_count(a, d), self.day_count(b, d)
             if c0 == 0 and ad == 0 and bd == 0:
                 d = _prev_weekday(d - _ONE_DAY)
@@ -357,6 +395,13 @@ class _Probe:
                             f"{bd} in the window starting on it")
             self.findings["reference_day"] = d.isoformat()
             return d
+        if capped_day is not None:                                # G4: every reference day tried was empty or capped
+            if self.ep.to_inclusive is None:
+                raise _Stop(f"inclusivity inconclusive: every reference day tried returned {cap} rows or more (the row "
+                            "cap) or none; set to_inclusive in the table")
+            self.incl = self.ep.to_inclusive
+            self.findings["reference_day"] = capped_day.isoformat()
+            return capped_day
         raise _NoRecentRows("no rows in the recent windows: no data to measure")
 
     def _anchor(self) -> None:
@@ -374,12 +419,34 @@ class _Probe:
                 self.out.append(f"- anchor landed on {origin}, not on {self.origin}: api_origin is {origin}")
             self.origin = self.api_origin = origin
 
-    def _pick_date_field(self, got: _Got) -> None:
+    def _pick_date_field(self, got: _Got, sampled: Sequence[tuple[_Got, date, date]] = ()) -> None:
+        """The date field: a key of the first row that parses as a day. With ``sampled`` (G3b: the inclusivity windows
+        and their requested days) a candidate must also hold for EVERY row of those windows (a value that does not parse
+        counts as outside); the table's field wins only if it passes, else the first passing candidate in key order."""
         row = got.rows[0] if got.rows and isinstance(got.rows[0], dict) else {}
         cands = [k for k, v in row.items() if parse_day(v) is not None]
         self.findings["fields"] = sorted(row)
         self.findings["date_candidates"] = cands
-        self.date_field = self.ep.date_field if self.ep.date_field in cands else (cands[0] if cands else "")
+        if not sampled:
+            self.date_field = self.ep.date_field if self.ep.date_field in cands else (cands[0] if cands else "")
+            return
+        score: dict[str, tuple[int, int]] = {}
+        for c in cands:
+            inside = total = 0
+            for g, lo, hi in sampled:
+                for r in g.rows:
+                    total += 1
+                    day = parse_day(r.get(c)) if isinstance(r, dict) else None
+                    inside += day is not None and lo <= day <= hi
+            score[c] = (inside, total)
+        passing = [c for c in cands if score[c][0] == score[c][1]]
+        if self.ep.date_field in passing:
+            self.date_field = self.ep.date_field
+        elif passing:
+            self.date_field = passing[0]
+        elif cands:
+            raise _Stop("no date field holds for every row of the sampled windows: "
+                        + ", ".join(f"{c} {score[c][0]}/{score[c][1]}" for c in cands))
 
     # ---- (c) ladder and cap
     def ladder(self, m0: date) -> None:
@@ -498,43 +565,36 @@ class _Probe:
                 self.reasons.append(f"earliest date not confirmed: rows exist before {earliest}")
                 return
 
-    # ---- (e2) last date with data (F1d), the mirror of earliest
+    # ---- (e2) last date with data (F1d, G6), the mirror of earliest
     def last_date_with_data(self) -> date:
-        """For a row without end_date whose recent windows are empty: the last day of the latest 7-day window with rows
-        (the true last day L satisfies L <= value <= L + 6). Year steps from start_date, then months, then weeks."""
-        s0, lo, hi = self.ep.start_date, None, None
-        for k in range(0, 100):
-            c = _add_years(s0, k)
-            if c > self.today:
-                break
-            if self.has_rows(c):
-                lo = c
-            elif lo is not None:
-                hi = c
-                break
-        if lo is None:
-            raise _Stop("no data found in any year step from start_date: last date unknown")
-        chunks = _month_chunks(lo, (hi if hi is not None else self.today) - _ONE_DAY)
-        a, b = 0, len(chunks) - 1
-        while a < b:
-            mid = (a + b + 1) // 2
-            if self.get(*chunks[mid]).n > 0:
-                a = mid
-            else:
-                b = mid - 1
-        ca, cb = chunks[a]
+        """For a row without end_date whose recent windows are empty: the last day of the latest 7-day week with rows
+        (the true last day L satisfies L <= value <= L + 6). G6: scan BACK from ``today`` in contiguous 92-day windows
+        (``[e-91, e]``, next ``e = start-1``, floored at start_date) until one holds rows; empty windows never end the
+        search, only the request limit or the floor does. Inside the hit window: the last month chunk with rows, then
+        the last 7-day week of it with rows."""
+        floor, e, hit = self.ep.start_date, self.today, None
+        try:
+            while e >= floor:
+                s0 = max(e - timedelta(days=91), floor)
+                if self.get(s0, e).n > 0:
+                    hit = (s0, e)
+                    break
+                e = s0 - _ONE_DAY
+        except _Stop as stop:
+            if str(stop).startswith("request limit"):
+                raise _Stop(f"last date unknown: {stop}") from None
+            raise
+        if hit is None:
+            raise _Stop("no data found in any window back to start_date: last date unknown")
+        ca, cb = next((c for c in reversed(_month_chunks(*hit)) if self.get(*c).n > 0), hit)
         weeks, s = [], ca
         while s <= cb:
             weeks.append((s, min(s + timedelta(days=6), cb)))
             s += timedelta(days=7)
-        a, b = 0, len(weeks) - 1
-        while a < b:
-            mid = (a + b + 1) // 2
-            if self.get(*weeks[mid]).n > 0:
-                a = mid
-            else:
-                b = mid - 1
-        return weeks[a][1]
+        for ws, we in reversed(weeks):
+            if self.get(ws, we).n > 0:
+                return we
+        return cb
 
     # ---- (f) time of day
     def _kind(self, got: _Got) -> str | None:
@@ -647,6 +707,7 @@ class _Probe:
                                 rpd=f["rows_per_day"], cap=f["row_cap"], under=f["undercount"])
         except _Stop as e:
             self.reasons.append(str(e))
+            self.inconclusive = isinstance(e, _TransportStop) and len(self.reasons) == 1      # G2
             if isinstance(e, _NoRecentRows) and ep.end_date is None:
                 try:
                     self.last_date = self.last_date_with_data()
@@ -666,7 +727,7 @@ class _Probe:
             date_format=self.ep.date_format, to_inclusive=self.incl, row_cap=cap, max_safe_rows=self.max_n,
             max_window_days=int(window), earliest_date=earliest, time_of_day=tod, undercount=under, mode=mode,
             status=status, reasons=tuple(self.reasons), rows_per_day=rpd, depth=depth, symbol_source=symbol_source,
-            last_date_with_data=self.last_date)
+            last_date_with_data=self.last_date, inconclusive=self.inconclusive)
 
 
 def probe_endpoint(ep: Endpoint, browser, *, clock: Callable[[], datetime], now_ist: date, store, report: list,
