@@ -8,6 +8,7 @@ USAGE = ("usage: investos check [all|manifest|raw|registry|migrations|<name>] [-
          "       investos access status [source] | clear <source> --decision <id>\n"
          "       investos routine roots [--dry-run] [--branch NAME] [--remote NAME]\n"
          "       investos collect rss --once [--force] [--dry-run] [--headless]\n"
+         "       investos collect gov [--source S] [--daily|--history|--smoke] [--dry-run] [--max-windows N]\n"
          "       investos backfill status [--json] | plan | probe | run [--outside-window] [--max-requests N]")
 
 
@@ -96,6 +97,9 @@ def _collect(args: list[str]) -> int:
     """`investos collect rss --once [--force] [--dry-run] [--headless]` (spec collect_rss R18, collect_browser R9, R10).
     Exit 0 ran or nothing due, 1 start refused (contact, config, access state, gap ledger), 2 usage error or invalid
     feed table. ``--headless`` only changes how Chrome is started for the NSE feeds; the default is headful."""
+    if args and args[0] == "gov":
+        from investos.acquire import gov
+        return gov.main(args[1:])
     if not args or args[0] != "rss":
         print(COLLECT_USAGE)
         return 2
