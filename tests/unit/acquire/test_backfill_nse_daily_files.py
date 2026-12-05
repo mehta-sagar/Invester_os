@@ -75,7 +75,7 @@ def test_shipped_table_appends_ten_rows_and_every_old_hash_holds():
     eps = load_endpoints(SHIPPED_TABLE)
     order = list(eps)
     assert order[:10] == list(EXISTING_HASHES) and order[10:13] == OLD3 and order[13:20] == T13_NEW
-    assert order[20] == "ind_close_all" and order[21:31] == NEW_IDS
+    assert order[20] == "ind_close_all" and order[21] == "sast_reg29" and order[22:32] == NEW_IDS   # S1-T23 merged first
     for eid, h in {**EXISTING_HASHES, **OLD3_HASHES}.items():
         assert eps[eid].row_hash() == h, eid
 

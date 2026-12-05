@@ -187,10 +187,12 @@ def ledger_events(e, eid, event):
 def test_shipped_bse_table_exists_with_three_rows_status_to_probe_and_group_bse():
     from investos.backfill.endpoints import load_endpoints
     eps = load_endpoints(BSE_TABLE)
-    assert list(eps) == IDS
+    assert list(eps)[:3] == IDS and len(eps) == 7          # wave 2: S1-T21 appends bse_corp_actions, bse_gsm, bse_asm_long, bse_asm_short
     for ep in eps.values():
         assert ep.status == "to_probe" and ep.group == "bse" and ep.requestable and ep.known_at_rule
-        assert ep.anchor_url.startswith(WWW + "/") and ep.max_window_days == 1 and ep.source == f"backfill_{ep.endpoint_id}"
+        assert ep.source == f"backfill_{ep.endpoint_id}"
+    for i in IDS:                                           # the three original rows keep their 1-day windows and www anchor
+        assert eps[i].anchor_url.startswith(WWW + "/") and eps[i].max_window_days == 1
     ann, new, leg = (eps[i] for i in IDS)
     assert ann.api_path.startswith(API + "/BseIndiaAPI/api/AnnSubCategoryGetData/w?") and ann.date_format == "YYYYMMDD"
     assert ann.total_path == "Table1.0.ROWCNT" and ann.page_size == 50 and ann.rows_path == "Table" and ann.date_field == "DissemDT"
@@ -202,7 +204,7 @@ def test_shipped_bse_table_exists_with_three_rows_status_to_probe_and_group_bse(
 def test_the_nse_table_is_untouched_every_old_row_hash_holds_and_every_nse_row_is_group_nse():
     from investos.backfill.endpoints import load_endpoints
     eps = load_endpoints(SHIPPED_TABLE)
-    assert list(eps)[:13] == list(EXISTING_HASHES) + ["bhav_legacy", "bhav_udiff", "mto"] and len(eps) == 21   # S1-T13: + 7 file rows; S1-T17: + ind_close_all
+    assert list(eps)[:13] == list(EXISTING_HASHES) + ["bhav_legacy", "bhav_udiff", "mto"] and len(eps) == 32   # wave 2: + 11 rows; S1-T13: + 7 file rows; S1-T17: + ind_close_all
     for eid, h in EXISTING_HASHES.items():
         assert eps[eid].row_hash() == h, eid
     assert {ep.group for ep in eps.values()} == {"nse"}

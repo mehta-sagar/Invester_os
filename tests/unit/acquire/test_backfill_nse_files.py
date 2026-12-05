@@ -150,7 +150,7 @@ def test_shipped_table_has_seven_more_rows_after_the_thirteen_and_every_old_hash
     from investos.backfill.endpoints import load_endpoints
     eps = load_endpoints(SHIPPED_TABLE)
     order = list(eps)
-    assert order[:10] == list(EXISTING_HASHES) and order[10:13] == OLD3 and order[13:20] == NEW and order[20:] == ["ind_close_all"] and len(eps) == 21   # S1-T17 appended ind_close_all
+    assert order[:10] == list(EXISTING_HASHES) and order[10:13] == OLD3 and order[13:20] == NEW and order[20] == "ind_close_all" and len(eps) == 32   # S1-T17 appended ind_close_all; wave 2 + 11
     for eid, h in {**EXISTING_HASHES, **OLD3_HASHES}.items():
         assert eps[eid].row_hash() == h, eid
     for i in NEW:

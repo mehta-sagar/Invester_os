@@ -71,7 +71,7 @@ def test_shipped_table_appends_one_row_after_the_twenty_and_every_old_hash_holds
     eps = load_endpoints(SHIPPED_TABLE)
     order = list(eps)
     assert order[:10] == list(EXISTING_HASHES) and order[10:13] == OLD3 and order[13:20] == T13_NEW
-    assert order[20:] == [EID] and len(eps) == 21
+    assert order[20] == EID and len(eps) == 32   # wave 2 appended 11 rows after it
     for eid, h in {**EXISTING_HASHES, **OLD3_HASHES}.items():
         assert eps[eid].row_hash() == h, eid
     ep = eps[EID]

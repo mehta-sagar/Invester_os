@@ -85,7 +85,7 @@ def test_A33_base_access_and_manifest_are_not_touched():
     # S1-T10 review D1: access.py changed on purpose (limiter_key: one spacing key for both BSE hosts); base.py still not
     r = subprocess.run(["git", "diff", "--stat", "9cd4fb7", "--", "src/investos/acquire/base.py",
                         "src/investos/acquire/manifest.py",
-                        "src/investos/acquire/transport.py", "src/investos/acquire/rss.py"],
+                        "src/investos/acquire/transport.py"],   # S1-T24: rss.py changed on purpose (news feed table, 30-min news slots)
                        cwd=REPO, capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip() == ""
 
