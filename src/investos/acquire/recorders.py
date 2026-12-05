@@ -17,7 +17,7 @@ from typing import Iterable, Mapping, Sequence
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
-from investos.acquire.base import AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange, RunResult
+from investos.acquire.base import AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange, RunResult, _Rec, _Stop
 from investos.acquire.registry import register_adapter
 from investos.backfill.runner import market_hours
 
@@ -41,6 +41,11 @@ GIFT_PATHS = {"market-rate-derivatives": "/market-rate?type=derivatives", "nifty
 _MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 _DMY = re.compile(r"^(\d{2})-([A-Z][a-z]{2})-(\d{4})$")
 _TS = re.compile(r"^(\d{2})-([A-Z][a-z]{2})-(\d{4}) \d{2}:\d{2}:\d{2}$")
+
+
+def _now() -> datetime:
+    """The live clock of this module (tests replace it)."""
+    return datetime.now(timezone.utc)
 
 
 def _dmy(d: date) -> str:
@@ -98,8 +103,24 @@ class _Recorder(Collector):
         return None if 200 <= resp.status <= 299 else BodyVerdict(Outcome.UNREADABLE, f"http {resp.status}")
 
 
+class _MarketGuard:
+    """NSE collectors: the market-hours rule is checked on the live clock before EACH request (and once more after the
+    host limiter has waited), so a run that reaches 08:30 stops with nothing more requested."""
+
+    def _gate(self, key, host, interval, attempts, cause):
+        self._check_hours(attempts, cause)
+        super()._gate(key, host, interval, attempts, cause)
+        self._check_hours(attempts, cause)
+
+    def _check_hours(self, attempts, cause) -> None:
+        if market_hours(self._clock().astimezone(IST)):
+            reason = "market hours: no NSE requests Monday to Friday 08:30 to 16:30 IST"
+            raise _Stop(_Rec(None, reason, None, True) if attempts == 1 else _Rec(Outcome.UNREADABLE, f"{cause}; {reason}"),
+                        reason)
+
+
 @register_adapter
-class OptionChainMetaCollector(_Recorder):
+class OptionChainMetaCollector(_MarketGuard, _Recorder):
     """The F&O stock list and the expiry list of each underlying (needed to ask for the chains)."""
     source = "nse_oc_meta"
     source_version = "nse-oc-meta-v1"
@@ -134,7 +155,7 @@ class OptionChainMetaCollector(_Recorder):
 
 
 @register_adapter
-class OptionChainCollector(_Recorder):
+class OptionChainCollector(_MarketGuard, _Recorder):
     """One option chain (one underlying, one expiry); stored whole."""
     source = "nse_optionchain"
     source_version = "nse-optionchain-v1"
@@ -291,7 +312,11 @@ def run_option_chain(cfg, *, now: datetime, browser, manifest, dry_run: bool = F
         return OptionChainResult("market_hours", {}, 0)
     day = ist.date()
     rr = RunRange(day, day)
-    ckw.setdefault("clock", lambda: now)
+    first = ["master-quote"] + [f"{s}/contract-info" for s in INDEX_SYMBOLS]
+    if dry_run:                                                  # the plan needs no browser and no collector
+        return OptionChainResult("dry_run", {"meta": [f"{i}/{day.isoformat()}" for i in first]}, 0)
+    ckw.setdefault("clock", lambda: _now())                      # live clock: block times, cap date, staleness
+    live = ckw["clock"]
 
     def sidecar(source: str, stage: str) -> Path:
         return Path(cfg.zones["manifests"]) / f"{source}.runs" / stage
@@ -304,9 +329,6 @@ def run_option_chain(cfg, *, now: datetime, browser, manifest, dry_run: bool = F
         return OptionChainCollector(browser=browser, manifest=manifest, cfg=cfg, targets=targets,
                                     sidecar_dir=sidecar("nse_optionchain", stage), **ckw)
 
-    first = ["master-quote"] + [f"{s}/contract-info" for s in INDEX_SYMBOLS]
-    if dry_run:
-        return OptionChainResult("dry_run", {"meta": list(meta(first, "index").keys(rr))}, 0)
     stages: dict = {}
     total = 0
 
@@ -317,13 +339,18 @@ def run_option_chain(cfg, *, now: datetime, browser, manifest, dry_run: bool = F
         total += res.http_calls
         return res
 
-    if go("index_meta", meta(first, "index")).status == "aborted":
-        return OptionChainResult("aborted", stages, total)
+    def ended(res) -> OptionChainResult | None:
+        if res.status != "aborted":
+            return None
+        return OptionChainResult("market_hours" if market_hours(live().astimezone(IST)) else "aborted", stages, total)
+
+    if (r := ended(go("index_meta", meta(first, "index")))):
+        return r
     targets = [(s, "Indices", x) for s in INDEX_SYMBOLS for x in _expiries(manifest, s, day, INDEX_EXPIRIES)]
     if targets:
         res = go("index_chains", chains(targets, "index"))
-        if res.status == "aborted":
-            return OptionChainResult("aborted", stages, total)
+        if (r := ended(res)):
+            return r
         outs = [o for k, o in res.outcomes.items() if o is not Outcome.SKIPPED]
         if outs and all(o is Outcome.MISSING_HOLIDAY for o in outs):
             return OptionChainResult("no_session", stages, total)
@@ -332,25 +359,25 @@ def run_option_chain(cfg, *, now: datetime, browser, manifest, dry_run: bool = F
     if not isinstance(syms, list):
         return OptionChainResult("partial", stages, total)
     stocks = [s for s in dict.fromkeys(syms) if isinstance(s, str) and s not in INDEX_SYMBOLS]
-    if go("stock_meta", meta([f"{s}/contract-info" for s in stocks], "stocks")).status == "aborted":
-        return OptionChainResult("aborted", stages, total)
+    if (r := ended(go("stock_meta", meta([f"{s}/contract-info" for s in stocks], "stocks")))):
+        return r
     targets = [(s, "Equity", x) for s in stocks for x in _expiries(manifest, s, day, STOCK_EXPIRIES)]
-    if targets and go("stock_chains", chains(targets, "stocks")).status == "aborted":
-        return OptionChainResult("aborted", stages, total)
+    if targets and (r := ended(go("stock_chains", chains(targets, "stocks")))):
+        return r
     return OptionChainResult("complete" if targets else "partial", stages, total)
 
 
 def run_gift(cfg, *, now: datetime, transport, manifest, dry_run: bool = False, **ckw) -> dict:
     if _ist(now).weekday() >= 5:
         return {}
-    ckw.setdefault("clock", lambda: now)
+    ckw.setdefault("clock", lambda: _now())
     c = GiftNiftyCollector(transport=transport, manifest=manifest, cfg=cfg, **ckw)
     rr = RunRange(_day(now), _day(now))
     return {c.source: list(c.keys(rr)) if dry_run else c.run(rr)}
 
 
 def run_global(cfg, *, now: datetime, transport, manifest, dry_run: bool = False, **ckw) -> dict:
-    ckw.setdefault("clock", lambda: now)
+    ckw.setdefault("clock", lambda: _now())
     c = GlobalClosesCollector(transport=transport, manifest=manifest, cfg=cfg, **ckw)
     rr = RunRange(_day(now), _day(now))
     return {c.source: list(c.keys(rr)) if dry_run else c.run(rr)}
@@ -367,7 +394,7 @@ def _execute(cfg, only: str | None, dry: bool, headless: bool, notifier=None) ->
     from investos.acquire.manifest import ManifestStore
     from investos.acquire.transport import UrllibTransport
     from investos.core.notify import NullNotifier
-    now = datetime.now(timezone.utc)
+    now = _now()
     notifier = notifier if notifier is not None else NullNotifier()
     manifest = ManifestStore.from_config(cfg)
     chosen = [only] if only else ["global", "gift_nifty", "option_chain"]
@@ -425,7 +452,7 @@ def main(args: list[str], *, notifier=None) -> int:
     except ValueError as e:
         print(f"investos collect recorders: {e}", file=sys.stderr)
         return 1
-    now = datetime.now(timezone.utc)
+    now = _now()
     try:
         for name in ([only] if only else ONLY):
             for s in _SOURCES_OF[name]:
@@ -433,4 +460,11 @@ def main(args: list[str], *, notifier=None) -> int:
     except AccessStateError as e:
         print(f"investos collect recorders: access state unreadable: {e}", file=sys.stderr)
         return 1
+    if "--dry-run" not in flags:
+        need = [x for x in _SOURCES_OF["option_chain"] if "option_chain" in ([only] if only else ONLY)
+                and getattr(cfg.collect.access.get(x), "daily_cap", None) is None]
+        if need:
+            print("investos collect recorders: config needs [collect.access.%s] with mode = \"real_browser\" and daily_cap "
+                  "(see config/investos.example.toml)" % "] and [collect.access.".join(need), file=sys.stderr)
+            return 1
     return _execute(cfg, only, "--dry-run" in flags, "--headless" in flags, notifier)
