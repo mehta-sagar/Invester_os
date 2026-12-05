@@ -195,10 +195,11 @@ def test_plist_example():
         assert "--" not in c
     d = plistlib.loads(PLIST.read_bytes())
     assert d["Label"] == "com.investos.delisted"
-    assert d["ProgramArguments"][-3:] == ["collect", "delisted", "--refresh"]
+    # Orchestrator 5 Dec: Saturday 17:20 + --outside-window (18:xx collides with the night jobs' Chrome profiles)
+    assert d["ProgramArguments"][-4:] == ["collect", "delisted", "--refresh", "--outside-window"]
     assert d["EnvironmentVariables"]["INVESTOS_ROOT"] and d["EnvironmentVariables"]["INVESTOS_CONFIG"].endswith("investos.toml")
     sci = d["StartCalendarInterval"]
-    assert sci["Weekday"] == 6 and sci["Hour"] >= 18
+    assert sci["Weekday"] == 6 and (sci["Hour"], sci["Minute"]) == (17, 20)
 
 
 def test_example_toml_has_access_blocks():
