@@ -8,11 +8,11 @@ from typing import Mapping
 from zoneinfo import ZoneInfo
 
 from investos.acquire.access import AccessState, AccessStateError
-from investos.backfill.endpoints import NSE_HOSTS, Endpoint
+from investos.backfill.endpoints import Endpoint, group_hosts
 from investos.backfill.ledger import WindowLedger
 from investos.backfill.probe import PROBE_MAX_AGE_DAYS, load_probe, probe_age_days
 from investos.backfill.planner import effective_cap
-from investos.backfill.runner import make_plan, night_budget, night_of, read_counter, state_dir, survey
+from investos.backfill.runner import make_plan, night_budget, night_of, read_counter, state_dir, survey, probe_source
 from investos.core.config import Config
 
 __all__ = ["build_status", "format_status"]
@@ -39,9 +39,9 @@ def _probe_label(probe, now: datetime) -> str:
 
 
 def _blocked_until(cfg: Config, now: datetime) -> str | None:
-    acc = AccessState(cfg, "backfill_probe", clock=lambda: now)
+    acc = AccessState(cfg, probe_source(cfg), clock=lambda: now)
     try:
-        if any(acc.status(h).blocked_today for h in sorted(NSE_HOSTS)):
+        if any(acc.status(h).blocked_today for h in sorted(group_hosts(cfg.backfill.group))):
             return (now.astimezone(IST).date() + timedelta(days=1)).isoformat()
     except AccessStateError:
         return None

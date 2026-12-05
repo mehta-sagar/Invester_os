@@ -741,6 +741,11 @@ def probe_endpoint(ep: Endpoint, browser, *, clock: Callable[[], datetime], now_
         return probe_file(ep, browser, clock=clock, now_ist=now_ist, store=store, report=report,
                           hostname=hostname or socket.gethostname, on_block=on_block, run_id=run_id,
                           max_requests=max_requests)
+    if ep.group == "bse" and ep.total_path is not None:     # S1-T10: the day-keyed, paged BSE announcements
+        from investos.backfill.bse import probe_daily_json
+        return probe_daily_json(ep, browser, clock=clock, now_ist=now_ist, store=store, report=report,
+                                hostname=hostname or socket.gethostname, on_block=on_block, run_id=run_id,
+                                max_requests=max_requests)
     p = _Probe(ep, browser, clock=clock, now_ist=now_ist, store=store, report=report, symbols=symbols,
                hostname=hostname or socket.gethostname, on_block=on_block, run_id=run_id, max_requests=max_requests)
     try:
@@ -774,7 +779,8 @@ def _result_lines(r: ProbeResult, p: _Probe) -> list[str]:
 
 
 def write_probe_report(cfg: Config, ist_day: date, now: datetime, lines: list[str]) -> Path:
-    d = Path(cfg.zones["reports"]) / "backfill"
+    g = cfg.backfill.group
+    d = Path(cfg.zones["reports"]) / ("backfill" if g == "nse" else f"backfill-{g}")
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"PROBE_{ist_day.isoformat()}.md"
     head = [f"# Backfill probe {ist_day.isoformat()}", "",

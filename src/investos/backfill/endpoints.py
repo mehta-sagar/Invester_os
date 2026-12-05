@@ -8,10 +8,11 @@ import re
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 __all__ = ["Endpoint", "EndpointTableError", "load_endpoints", "load_symbols", "table_path", "symbols_path", "COLUMNS",
-           "STATUSES", "MIN_START", "COM_ORIGIN", "NSE_HOSTS", "ARCHIVE_ORIGIN", "ARCHIVE_HOST", "parse_day", "has_time", "fmt_date", "build_url", "anchor_full"]
+           "STATUSES", "MIN_START", "COM_ORIGIN", "NSE_HOSTS", "ARCHIVE_ORIGIN", "ARCHIVE_HOST", "GROUPS", "BSE_HOSTS", "BSE_ORIGIN",
+           "BSE_API_ORIGIN", "group_hosts", "parse_day", "has_time", "fmt_date", "build_url", "anchor_full"]
 
 COLUMNS = ("endpoint_id", "page_url", "anchor_url", "api_path", "params", "date_format", "to_inclusive",
            "max_window_days", "row_cap", "rows_path", "date_field", "start_date", "end_date", "time_of_day", "known_at_rule",
@@ -21,14 +22,18 @@ COM_ORIGIN = "https://www.nseindia.com"
 NSE_HOSTS = frozenset({"www.nseindia.com", "www.nseindia.in"})
 ARCHIVE_HOST = "nsearchives.nseindia.com"          # S1-T9: the archive file host (same-origin, anchor on the RSS page)
 ARCHIVE_ORIGIN = "https://" + ARCHIVE_HOST
+GROUPS = ("nse", "bse")                              # S1-T10: backfill groups; each has its own table, state, profile and hosts
+BSE_ORIGIN = "https://www.bseindia.com"             # the anchor page and bhavcopy files
+BSE_API_ORIGIN = "https://api.bseindia.com"         # the announcements API (called from the www page, CORS)
+BSE_HOSTS = frozenset({"www.bseindia.com", "api.bseindia.com"})
 _ID_RE = re.compile(r"[a-z][a-z0-9_]{0,30}", re.ASCII)
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
-_PLACEHOLDERS = frozenset({"from", "to", "symbol", "yyyy", "mm", "dd", "mon"})      # yyyy mm dd mon: S1-T9 file endpoints
+_PLACEHOLDERS = frozenset({"from", "to", "symbol", "yyyy", "mm", "dd", "mon", "yy"})      # yyyy mm dd mon: S1-T9 file endpoints; yy: S1-T10
 # G9: opt-in pagination. `{page:<total path>}` in api_path, the total path a dotted key path in the response object.
 _PAGE_ANY_RE = re.compile(r"\{page(?::[^{}]*)?\}")
-_PAGE_RE = re.compile(r"\{page:([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}")
+_PAGE_RE = re.compile(r"\{page:([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)(?:/([0-9]{1,4}))?\}")   # S1-T10: list index segments, /N page size
 _SIZE_RE = re.compile(r"[?&]size=([0-9]{1,4})(?![0-9])")
-_FORMATS = {"DD-MM-YYYY": "%d-%m-%Y", "YYYY-MM-DD": "%Y-%m-%d"}
+_FORMATS = {"DD-MM-YYYY": "%d-%m-%Y", "YYYY-MM-DD": "%Y-%m-%d", "YYYYMMDD": "%Y%m%d"}
 MIN_START = date(1990, 1, 1)
 _SYMBOL_RE = re.compile(r"[A-Z0-9][A-Z0-9&_.-]{0,19}", re.ASCII)
 
@@ -71,6 +76,11 @@ class Endpoint:
         return self.rows_path.startswith("@")
 
     @property
+    def group(self) -> str:
+        """S1-T10: the backfill group, derived from the anchor host (not a table column: no row_hash changes)."""
+        return "bse" if urlsplit(self.anchor_url).hostname in BSE_HOSTS else "nse"
+
+    @property
     def total_path(self) -> str | None:
         """The key path of the row total in a paginated endpoint's response, None when the row is not paginated."""
         m = _PAGE_RE.search(self.api_path)
@@ -81,6 +91,9 @@ class Endpoint:
         """The literal page size (`size=N` of api_path) of a paginated endpoint, None otherwise."""
         if self.total_path is None:
             return None
+        m = _PAGE_RE.search(self.api_path)
+        if m and m.group(2):                               # S1-T10: {page:<path>/<size>}, for an API with no size parameter
+            return int(m.group(2))
         m = _SIZE_RE.search(self.api_path)
         return int(m.group(1)) if m else None
 
@@ -95,8 +108,17 @@ class Endpoint:
         return hashlib.sha256("\x1f".join(self.cells()).encode("utf-8")).hexdigest()
 
 
-def table_path(repo_root: Path) -> Path:
-    return Path(repo_root) / "config" / "backfill_endpoints.csv"
+def table_path(repo_root: Path, group: str = "nse") -> Path:
+    if group not in GROUPS:
+        raise ValueError(f"unknown backfill group {group!r}; known: {', '.join(GROUPS)}")
+    return Path(repo_root) / "config" / ("backfill_endpoints.csv" if group == "nse" else f"backfill_endpoints_{group}.csv")
+
+
+def group_hosts(group: str) -> frozenset[str]:
+    """The hosts of a group's transport (the hosts a block marks together)."""
+    if group not in GROUPS:
+        raise ValueError(f"unknown backfill group {group!r}; known: {', '.join(GROUPS)}")
+    return NSE_HOSTS if group == "nse" else BSE_HOSTS
 
 
 def symbols_path(repo_root: Path) -> Path:
@@ -119,22 +141,25 @@ def _check_paging(c: dict, where: str) -> str:
         return path
     if len(found) != 1 or _PAGE_RE.fullmatch(found[0]) is None:
         raise EndpointTableError(f"{where} api_path: pagination needs exactly one {{page:<total path>}} placeholder")
-    if _SIZE_RE.search(path) is None:
-        raise EndpointTableError(f"{where} api_path: pagination needs a literal size=<N> (1-4 digits)")
+    if _PAGE_RE.fullmatch(found[0]).group(2) is None and _SIZE_RE.search(path) is None:
+        raise EndpointTableError(f"{where} api_path: pagination needs a literal size=<N> (1-4 digits) or {{page:<path>/<N>}}")
     if not c["rows_path"]:
         raise EndpointTableError(f"{where}: pagination needs a rows_path")
     return _PAGE_ANY_RE.sub("", path)
 
 
 def _check_path(value: str, where: str, *, anchor: bool) -> None:
+    if value.startswith(BSE_API_ORIGIN + "/") and not anchor and "\\" not in value:      # S1-T10: the BSE announcements API host
+        return
     if value.startswith("/") and not value.startswith("//"):
         if "://" in value or "\\" in value:
             raise EndpointTableError(f"{where}: must be a path without a scheme or host")
         return
-    if anchor and value.startswith((COM_ORIGIN + "/", ARCHIVE_ORIGIN + "/")):
+    if anchor and value.startswith((COM_ORIGIN + "/", ARCHIVE_ORIGIN + "/", BSE_ORIGIN + "/")):
         return
     raise EndpointTableError(f"{where}: must start with '/' (a path on the page's own origin)"
-                             + (" or be an https://www.nseindia.com/ or https://nsearchives.nseindia.com/ page" if anchor else ""))
+                             + (" or be an https://www.nseindia.com/, https://nsearchives.nseindia.com/ or https://www.bseindia.com/ page" if anchor
+                                else " (the BSE API host https://api.bseindia.com/ is allowed in api_path)"))
 
 
 def _parse_row(cells: list[str], line: int, today: date | None) -> Endpoint:
@@ -272,7 +297,7 @@ def build_url(ep: Endpoint, origin: str, start: date, end: date, *, to_inclusive
     fmt = date_format or ep.date_format
     to = end if to_inclusive is not False else end + timedelta(days=1)
     if ep.is_file:                                          # S1-T9: the day placeholders of an archive file URL
-        path = (ep.api_path.replace("{yyyy}", f"{start.year:04d}").replace("{mm}", f"{start.month:02d}")
+        path = (ep.api_path.replace("{yyyy}", f"{start.year:04d}").replace("{yy}", f"{start.year % 100:02d}").replace("{mm}", f"{start.month:02d}")
                 .replace("{dd}", f"{start.day:02d}").replace("{mon}", _MON_UP[start.month - 1]))
         return origin.rstrip("/") + path
     path = ep.api_path.replace("{from}", fmt_date(start, fmt)).replace("{to}", fmt_date(to, fmt))
@@ -283,7 +308,7 @@ def build_url(ep: Endpoint, origin: str, start: date, end: date, *, to_inclusive
             path = path.replace("{symbol}", quoted)
         else:
             path += ("&" if "?" in path else "?") + "symbol=" + quoted
-    return origin.rstrip("/") + path
+    return path if path.startswith("https://") else origin.rstrip("/") + path
 
 
 def anchor_full(ep: Endpoint) -> str:

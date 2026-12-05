@@ -15,7 +15,7 @@ from investos.backfill.endpoints import Endpoint, anchor_full, build_url, parse_
 
 __all__ = ["parse_file", "file_rows", "weekdays", "probe_file", "FILE_KINDS"]
 
-FILE_KINDS = ("@zip_csv", "@mto_dat")
+FILE_KINDS = ("@zip_csv", "@mto_dat", "@csv", "@zip_csv_named")      # S1-T10: @csv (plain), @zip_csv_named (day in the member name)
 _TRADE_DATE_RE = re.compile(r"Trade Date <([^>]*)>")
 _ONE_DAY = timedelta(days=1)
 
@@ -28,7 +28,49 @@ def parse_file(kind: str, date_field: str, body: bytes) -> tuple[int, set[date]]
         return _zip_csv(date_field, body)
     if kind == "@mto_dat":
         return _mto(body)
+    if kind == "@csv":
+        return _csv_text(date_field, body)
+    if kind == "@zip_csv_named":
+        return _zip_csv_named(body)
     raise ValueError(f"unknown file kind {kind!r}")
+
+
+def _csv_text(date_field: str, body: bytes) -> tuple[int, set[date]]:
+    """S1-T10: a plain CSV file (BSE new bhavcopy); ``date_field`` names its date column."""
+    try:
+        text = body.decode("utf-8-sig")
+    except UnicodeError:
+        raise ValueError("invalid csv: not text") from None
+    return _read_csv(date_field, text)
+
+
+_NAME_DAY_RE = re.compile(r"(?<![0-9])([0-9]{2})([0-9]{2})([0-9]{2})(?![0-9])")
+
+
+def _zip_csv_named(body: bytes) -> tuple[int, set[date]]:
+    """S1-T10: a zip with one CSV that has no date column (BSE legacy EQ_ISINCODE): the trade day is the DDMMYY of the
+    member name; the data rows are counted."""
+    try:
+        members = safe_unzip(body)
+    except UnsafeArchiveError as e:
+        raise ValueError(f"invalid zip: {e}") from None
+    if len(members) != 1 or not members[0][0].lower().endswith(".csv"):
+        raise ValueError(f"invalid zip: expected one .csv member, got {[m[0] for m in members][:3]}")
+    m = _NAME_DAY_RE.search(members[0][0])
+    try:
+        d = date(2000 + int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else None
+    except ValueError:
+        d = None
+    if d is None:
+        raise ValueError(f"invalid zip: no DDMMYY day in the member name {members[0][0]!r}")
+    try:
+        text = members[0][1].decode("utf-8-sig")
+    except UnicodeError:
+        raise ValueError("invalid zip: the csv is not text") from None
+    lines = [l for l in text.splitlines() if l.strip()]
+    if len(lines) < 2:
+        raise ValueError("invalid csv: no data rows")
+    return len(lines) - 1, {d}
 
 
 def _zip_csv(date_field: str, body: bytes) -> tuple[int, set[date]]:
@@ -42,6 +84,10 @@ def _zip_csv(date_field: str, body: bytes) -> tuple[int, set[date]]:
         text = members[0][1].decode("utf-8-sig")
     except UnicodeError:
         raise ValueError("invalid zip: the csv is not text") from None
+    return _read_csv(date_field, text)
+
+
+def _read_csv(date_field: str, text: str) -> tuple[int, set[date]]:
     rd = csv.reader(io.StringIO(text))
     head = next(rd, None)
     if not head or date_field not in head:
@@ -97,11 +143,12 @@ def probe_file(ep: Endpoint, browser, *, clock, now_ist: date, store, report: li
                max_requests: int):
     from investos.acquire.base import TransportError
     from investos.backfill.probe import BLOCK_STATUSES, ProbeBlocked, _Probe, _Stop, _TransportStop, _DEFAULT_SOURCE
-    from investos.backfill.endpoints import ARCHIVE_ORIGIN
+    from investos.backfill.endpoints import ARCHIVE_ORIGIN, BSE_ORIGIN
+    from investos.backfill.bse import is_missing_page
 
     class FileProbe(_Probe):
         def run(self):
-            self.origin = self.api_origin = ARCHIVE_ORIGIN
+            self.origin = self.api_origin = BSE_ORIGIN if ep.group == "bse" else ARCHIVE_ORIGIN
             last = self.today - _ONE_DAY if ep.end_date is None else min(self.today - _ONE_DAY, ep.end_date)
             days = weekdays(ep.start_date, last)
             if not days:
@@ -149,6 +196,9 @@ def probe_file(ep: Endpoint, browser, *, clock, now_ist: date, store, report: li
                 self.req_lines.append(f"- `{key}` {d} http {resp.status} (not stored)")
                 raise _Stop(f"http {resp.status} for {d}")
             body = bytes(resp.body)
+            if ep.group == "bse" and resp.status == 200 and is_missing_page(body):      # S1-T10: BSE's page for a missing file
+                self.req_lines.append(f"- `{key}` {d} no file (site page, not stored)")
+                return 0
             try:
                 n, days_in = parse_file(ep.rows_path, ep.date_field, body)
             except ValueError as e:

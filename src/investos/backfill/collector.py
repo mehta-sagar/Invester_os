@@ -14,6 +14,7 @@ from urllib.parse import urldefrag, urlparse
 from investos.acquire.base import (AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange, TransportError,
                                    _FLOOR_INTERVAL_S, _Rec, _Stop)
 from investos.backfill.archives import file_rows, parse_file
+from investos.backfill.bse import is_missing_page
 from investos.backfill.endpoints import Endpoint, build_url, parse_day
 from investos.backfill.ledger import WindowKey
 from investos.backfill.planner import symbol_parts
@@ -46,7 +47,10 @@ def total_of(body: bytes, total_path: str) -> int:
     except (ValueError, UnicodeError):
         raise ValueError(f"{NOT_JSON}: the body is not JSON") from None
     for part in total_path.split("."):
-        cur = cur.get(part) if isinstance(cur, dict) else None
+        if isinstance(cur, list):                           # S1-T10: a numeric segment indexes a list (BSE Table1.0.ROWCNT)
+            cur = cur[int(part)] if part.isdigit() and int(part) < len(cur) else None
+        else:
+            cur = cur.get(part) if isinstance(cur, dict) else None
     if isinstance(cur, bool) or not isinstance(cur, int) or cur < 0:
         raise ValueError(f"no row total at {total_path!r}")
     return cur
@@ -57,7 +61,11 @@ def window_rows(ep: Endpoint, rows_path: str, body: bytes) -> int:
     if ep.is_file:                                          # S1-T9: archive file: data rows, 0 for a stored 404 page
         return file_rows(ep.rows_path, ep.date_field, body)
     rows = rows_of(body, rows_path)
-    return len(rows) if ep.total_path is None else total_of(body, ep.total_path)
+    if ep.total_path is None:
+        return len(rows)
+    if ep.group == "bse" and not rows:                      # S1-T10: an empty BSE day has no total
+        return 0
+    return total_of(body, ep.total_path)
 
 
 class BackfillCollector(Collector):
@@ -139,9 +147,12 @@ class BackfillCollector(Collector):
         `failed` line for the window): the base's `_judge` turns exceptions of `check_body` into UNREADABLE, so the stop
         is kept aside and raised here, where `_do_key` handles it."""
         self._page_stop = None
-        if self._ep.is_file and resp.status == 404:           # S1-T9 (H4): no file that day: the page is kept as evidence
+        if self._ep.is_file and (resp.status == 404 or (self._ep.group == "bse" and resp.status == 200
+                                                          and is_missing_page(resp.body))):
+            # S1-T9 (H4): no file that day: the page is kept as evidence. S1-T10: BSE answers a missing file with
+            # HTTP 200 and its own site shell page (probe 5 Dec 2026), recognised by content, never by status alone.
             e = self._store(key, resp.body, url, received_at, final_url, sent)
-            return _Rec(Outcome.FETCHED_EMPTY, "http 404: no file for this day", [(e.logical_key, e.sha256)])
+            return _Rec(Outcome.FETCHED_EMPTY, "no file for this day", [(e.logical_key, e.sha256)])
         rec = super()._judge(key, url, resp, received_at, final_url, sent)
         if self._page_stop is not None:
             stop, self._page_stop = self._page_stop, None
@@ -157,6 +168,8 @@ class BackfillCollector(Collector):
         try:
             total = total_of(resp.body, ep.total_path)
         except ValueError as e:
+            if ep.group == "bse" and not rows:             # S1-T10: BSE serves an empty day as empty Table and no Table1 row
+                return BodyVerdict(Outcome.FETCHED_EMPTY, record_count=0)
             return BodyVerdict(Outcome.UNREADABLE, str(e))
         pages = ceil(total / ep.page_size)
         if pages > MAX_PAGES:

@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Mapping
@@ -85,6 +85,21 @@ class BackfillConfig:
     batch_windows: int = 25
     audit_every: int = 50
     profile_name: str = "chrome-profile-backfill"
+    group: str = "nse"                                   # S1-T10: which backfill group this config view runs (never read from toml)
+
+
+BACKFILL_GROUPS = ("nse", "bse")
+
+
+def with_group(cfg: "Config", group: str) -> "Config":
+    """S1-T10: the config view of one backfill group. "nse" is the config itself; another group gets its own Chrome
+    profile name (<profile_name>-<group>) and, through ``backfill.group``, its own state, ledger and probe paths."""
+    if group not in BACKFILL_GROUPS:
+        raise ValueError(f"unknown backfill group {group!r}; known: {', '.join(BACKFILL_GROUPS)}")
+    if group == cfg.backfill.group:
+        return cfg
+    bf = cfg.backfill
+    return replace(cfg, backfill=replace(bf, group=group, profile_name=f"{bf.profile_name}-{group}"))
 
 
 @dataclass(frozen=True)

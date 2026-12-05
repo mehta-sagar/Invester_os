@@ -65,7 +65,8 @@ class WindowState:
 
 
 def ledger_dir(cfg: Config) -> Path:
-    return Path(cfg.zones["ledger"]) / "backfill"
+    g = cfg.backfill.group                          # S1-T10: group "nse" keeps today's directory, another group its own
+    return Path(cfg.zones["ledger"]) / ("backfill" if g == "nse" else f"backfill-{g}")
 
 
 def ledger_path(cfg: Config, endpoint_id: str) -> Path:

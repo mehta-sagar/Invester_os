@@ -28,7 +28,7 @@ from investos.acquire.base import Outcome, RunRange, TransportError
 from investos.acquire.browser import AnchorResult, BrowserSession, PlaywrightDriver, RealBrowserTransport
 from investos.acquire.manifest import ManifestError
 from investos.backfill.collector import NOT_JSON, make_collector_class, rows_of, window_rows
-from investos.backfill.endpoints import (ARCHIVE_HOST, COM_ORIGIN, NSE_HOSTS, Endpoint, EndpointTableError, anchor_full,
+from investos.backfill.endpoints import (BSE_ORIGIN, group_hosts, ARCHIVE_HOST, COM_ORIGIN, NSE_HOSTS, Endpoint, EndpointTableError, anchor_full,
                                          load_endpoints, load_symbols, symbols_path, table_path)
 from investos.backfill.ledger import DONE_EVENTS, LedgerError, WindowKey, WindowLedger
 from investos.backfill.planner import effective_cap, plan_windows, split, write_plan
@@ -39,7 +39,7 @@ from investos.core.config import Config
 from investos.core.notify import NullNotifier
 
 __all__ = ["RunStop", "RunGate", "BackfillTransport", "make_transport", "BackfillResult", "run_backfill", "run_probe",
-           "survey", "Survey", "make_plan", "night_budget", "night_of", "window_open", "night_counter_path", "read_counter", "state_dir",
+           "survey", "Survey", "make_plan", "night_budget", "night_of", "window_open", "night_counter_path", "read_counter", "state_dir", "probe_source", "block_title",
            "window_open", "market_hours", "DEFAULT_API_ORIGIN", "CORE_IDS", "ordered"]
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -64,7 +64,18 @@ _BLOCK = frozenset({401, 403, 429, 451})
 
 
 def state_dir(cfg: Config) -> Path:
-    return Path(cfg.zones["ledger"]) / ".state" / "backfill"
+    g = cfg.backfill.group                          # S1-T10: group "nse" keeps today's state keys and files
+    return Path(cfg.zones["ledger"]) / ".state" / ("backfill" if g == "nse" else f"backfill-{g}")
+
+
+def probe_source(cfg: Config) -> str:
+    """The access-state source of the probe and of the admission check of a group."""
+    g = cfg.backfill.group
+    return "backfill_probe" if g == "nse" else f"backfill_probe_{g}"
+
+
+def block_title(cfg: Config) -> str:
+    return BLOCK_TITLE if cfg.backfill.group == "nse" else f"Invest OS: {cfg.backfill.group.upper()} backfill blocked"
 
 
 def night_counter_path(cfg: Config, night: str) -> Path:
@@ -175,9 +186,13 @@ class BackfillTransport(RealBrowserTransport):
     def __init__(self, cfg: Config, *, api_origin: str, driver=None, **kw) -> None:
         self.gate = RunGate(cfg)
         self.api_origin = api_origin
-        aliases = {COM_ORIGIN: api_origin} if api_origin != COM_ORIGIN else {}
+        if cfg.backfill.group == "nse":
+            aliases = {COM_ORIGIN: api_origin} if api_origin != COM_ORIGIN else {}
+            allowed, page_for = frozenset(NSE_HOSTS | {ARCHIVE_HOST}), None
+        else:                                                  # S1-T10: BSE hosts only; the API host is fetched from the www page
+            aliases, allowed, page_for = {}, group_hosts(cfg.backfill.group), {"https://api.bseindia.com": BSE_ORIGIN}
         super().__init__(cfg, driver=_GatedDriver(driver if driver is not None else PlaywrightDriver(), self.gate),
-                         allowed_hosts=frozenset(NSE_HOSTS | {ARCHIVE_HOST}), origin_aliases=aliases,
+                         allowed_hosts=allowed, origin_aliases=aliases, page_for=page_for,
                          profile_name=cfg.backfill.profile_name, **kw)
 
     def pace(self, url: str) -> None:
@@ -189,9 +204,11 @@ class BackfillTransport(RealBrowserTransport):
         return self._session.page_origin() if self._session is not None else ""
 
 
-def make_transport(cfg: Config, *, api_origin: str = DEFAULT_API_ORIGIN, driver=None, headless: bool = False,
+def make_transport(cfg: Config, *, api_origin: str | None = None, driver=None, headless: bool = False,
                    reaper=None, clock=None, monotonic=None, wall_clock=None, sleeper=None,
                    notifier=None) -> BackfillTransport:
+    if api_origin is None:
+        api_origin = DEFAULT_API_ORIGIN if cfg.backfill.group == "nse" else BSE_ORIGIN
     return BackfillTransport(cfg, api_origin=api_origin, driver=driver, headless=headless, reaper=reaper, clock=clock,
                              monotonic=monotonic, wall_clock=wall_clock, sleeper=sleeper, notifier=notifier)
 
@@ -470,9 +487,9 @@ class _Run:
                                     f"{self.cfg.backfill.window_start}-{self.cfg.backfill.window_end} IST")
         elif market_hours(self.ist):
             return self._finish("error", "market hours (08:30-16:30 IST, Monday to Friday): no backfill runs")
-        acc = AccessState(self.cfg, "backfill_probe", clock=self.clock)
+        acc = AccessState(self.cfg, probe_source(self.cfg), clock=self.clock)
         try:
-            for host in sorted(NSE_HOSTS):
+            for host in sorted(group_hosts(self.cfg.backfill.group)):
                 st = acc.status(host)
                 if st.blocked_today:
                     return self._finish("blocked", st.reason)
@@ -495,7 +512,7 @@ class _Run:
     # ---- blocks (R15)
     def _mirror_block(self, source: str, host: str, detail: str) -> None:
         acc = AccessState(self.cfg, source, clock=self.clock)
-        for other in sorted(NSE_HOSTS - {host}):
+        for other in sorted(group_hosts(self.cfg.backfill.group) - {host}):
             try:
                 acc.record_block(host=other, detail=detail, run_id=self.run_id)
             except (AccessStateError, OSError) as e:
@@ -509,7 +526,7 @@ class _Run:
         shown = detail.removeprefix("http ") if detail.startswith("http ") else "challenge page"
         if not self.block_notified:
             self.block_notified = True
-            self._notify(BLOCK_TITLE, f"{host} {shown}; backfill stopped for the IST day")
+            self._notify(block_title(self.cfg), f"{host} {shown}; backfill stopped for the IST day")
         raise RunStop("blocked", f"{host} {detail}")
 
     # ---- the ledger writers
@@ -727,13 +744,13 @@ class _Run:
             return early
         try:
             eps = self.endpoints if self.endpoints is not None else load_endpoints(
-                table_path(self.cfg.repo_root), today=self.ist.date())
+                table_path(self.cfg.repo_root, self.cfg.backfill.group), today=self.ist.date())
             runnable = []
             now = self.clock()
             for ep in ordered(eps):
                 probe = load_probe(self.cfg, ep)
                 why = unusable_reason(probe, now) if ep.requestable else "refused: no api_path (endpoint not identified)"
-                halted = AccessState(self.cfg, ep.source, clock=self.clock).status(ARCHIVE_HOST if ep.is_file else sorted(NSE_HOSTS)[0]).halted \
+                halted = AccessState(self.cfg, ep.source, clock=self.clock).status(ARCHIVE_HOST if ep.is_file and ep.group == "nse" else sorted(group_hosts(ep.group))[0]).halted \
                     if not why else False
                 if why or halted:
                     self.res.per_endpoint[ep.endpoint_id] = {"status": "halted" if halted else "refused",
@@ -810,7 +827,7 @@ def run_probe(cfg: Config, *, browser, manifest, clock=None, sleeper=None, notif
     lines: list[str] = []
     status, reason = "complete", ""
     try:
-        eps = endpoints if endpoints is not None else load_endpoints(table_path(cfg.repo_root), today=r.ist.date())
+        eps = endpoints if endpoints is not None else load_endpoints(table_path(cfg.repo_root, cfg.backfill.group), today=r.ist.date())
         syms = r.symbols
         if syms is None and symbols_path(cfg.repo_root).exists():
             syms = load_symbols(symbols_path(cfg.repo_root))
@@ -818,14 +835,14 @@ def run_probe(cfg: Config, *, browser, manifest, clock=None, sleeper=None, notif
 
         def on_block(url: str, code: int) -> None:
             host = urlsplit(url).hostname or ""
-            acc = AccessState(cfg, "backfill_probe", clock=r.clock)
-            for h in sorted(NSE_HOSTS):
+            acc = AccessState(cfg, probe_source(cfg), clock=r.clock)
+            for h in sorted(group_hosts(cfg.backfill.group)):
                 try:
                     acc.record_block(host=h, detail=f"http {code}", run_id=r.run_id)
                 except (AccessStateError, OSError) as e:
                     r.log.error("block_mirror_failed", host=h, detail=str(e))
             _touch(state_dir(cfg) / f"block.{r.night}")
-            r._notify(BLOCK_TITLE, f"{host} {code}; backfill stopped for the IST day")
+            r._notify(block_title(cfg), f"{host} {code}; backfill stopped for the IST day")
 
         stale = 0                                             # G1: consecutive endpoints whose probe ended on a transport stop
         for ep in eps.values():
