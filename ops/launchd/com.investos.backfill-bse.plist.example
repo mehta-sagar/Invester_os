@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Example only (S1-T10): the BSE backfill group, a second job that runs next to com.investos.backfill (the NSE group).
+  Install with ops/install_backfill_bse.command, after one supervised `investos backfill probe --group bse`.
+  Every evening at 18:07 it runs, in one shell with caffeinate: `investos backfill probe --group bse` (re-measures the
+  endpoints whose table row changed or whose probe is old; cheap otherwise) and then `investos backfill run --group bse`.
+  The runner works inside the [backfill] window (for example 18:00 to 08:00 IST), spends its own night budget and ramp,
+  keeps its own state under data/ledger/.state/backfill-bse and its own Chrome profile (chrome-profile-backfill-bse), and
+  never touches the NSE state. Never during market hours (08:30 to 16:30 IST, Monday to Friday).
+  Time zone: launchd uses the Mac's local zone, so Hour 18 / Minute 7 is 18:07 IST only while the Mac is set to Asia/Kolkata.
+  A run missed because the Mac slept starts when it wakes; the runner then checks the window and exits 0 if it has passed.
+  Keep the Mac on power and logged in: headful Chrome needs the user's GUI session (LimitLoadToSessionType = Aqua).
+  Edit the example paths below to the real virtualenv script and repository checkout.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.investos.backfill-bse</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-i</string>
+    <string>/bin/bash</string>
+    <string>-c</string>
+    <string>/Users/example/invester_os/.venv/bin/investos backfill probe --group bse; /Users/example/invester_os/.venv/bin/investos backfill run --group bse</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/example/invester_os</string>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>18</integer>
+    <key>Minute</key>
+    <integer>7</integer>
+  </dict>
+  <key>RunAtLoad</key><false/>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
+  <key>StandardOutPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/backfill-bse.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/backfill-bse.err.log</string>
+</dict>
+</plist>
