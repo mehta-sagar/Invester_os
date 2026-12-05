@@ -74,9 +74,9 @@ def snap_body(eid: str, v: int = 1) -> bytes:
                 + "".join(f"S{i},Name {i},EQ,06-OCT-2008,5,1,INE144J01027,5\n" for i in range(3 + v))).encode()
     if eid == "symbolchange":
         return ("NAME OF THE COMPANY,OLD SYMBOL,NEW SYMBOL,EFFECTIVE DATE\n"
-                + "".join(f"Co {i},OLD{i},NEW{i},30-OCT-2019\n" for i in range(2 + v))).encode()
+                + "".join(f"Co {i},OLD{i},NEW{i},30-OCT-2019\n" for i in range(3 + v))).encode()  # Orchestrator fix 5 Dec (row count)
     return ("SYMBOL,OLD NAME OF THE COMPANY,NEW NAME OF THE COMPANY,EFFECTIVE DATE\n"
-            + "".join(f"S{i},Old {i},New {i},08-MAR-2016\n" for i in range(2 + v))).encode()
+            + "".join(f"S{i},Old {i},New {i},08-MAR-2016\n" for i in range(3 + v))).encode()  # Orchestrator fix 5 Dec (row count)
 
 
 BUILD = {"fo_bhav_legacy": fo_legacy_body, "fo_bhav_udiff": fo_udiff_body, "fo_part_oi": oi_body, "fo_secban": ban_body}
@@ -248,8 +248,9 @@ def test_snapshot_plan_is_one_window_the_last_completed_weekday_and_day_files_st
     got = lambda today: [(w.start, w.end) for w in plan_windows(ep, P, today)]
     assert got(date(2026, 12, 7)) == [(date(2026, 12, 4), date(2026, 12, 4))]      # Mon: the last completed weekday is Fri
     assert got(date(2026, 12, 8)) == [(date(2026, 12, 7), date(2026, 12, 7))]
-    assert got(date(2026, 12, 4)) == [(date(2026, 12, 3), date(2026, 12, 3))]
-    assert got(date(2026, 12, 4)) != [] and plan_windows(ep, P, date(2026, 12, 4), done=[WindowKey("equity_list", date(2026, 12, 3), date(2026, 12, 3))]) == []
+    # Orchestrator fix 5 Dec: equity_list starts 2026-12-04, so use today = Sat 5 Dec
+    assert got(date(2026, 12, 5)) == [(date(2026, 12, 4), date(2026, 12, 4))]
+    assert plan_windows(ep, P, date(2026, 12, 5), done=[WindowKey("equity_list", date(2026, 12, 4), date(2026, 12, 4))]) == []
     d = eps["fo_part_oi"]
     ws = plan_windows(d, type("Q", (), {"earliest_date": date(2026, 11, 30), "mode": ""}), date(2026, 12, 7))
     assert [w.start for w in ws] == [date(2026, 11, 30), date(2026, 12, 1), date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4)]
