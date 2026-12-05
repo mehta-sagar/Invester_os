@@ -1,31 +1,27 @@
-"""niftyindices.com adapters (spec: specs/collect_niftyindices.md, task S1-T15). Honest access, no cookies.
+"""niftyindices.com adapters (spec: specs/collect_niftyindices.md, task S1-T15). Real Chrome (decision 0002a), same-origin in-page fetch.
 
 Index price (OHLC), total-return and PE/PB/dividend-yield history (POST APIs, reached through a logical GET URL that
-``NiftyTransport`` turns into the POST, spec N1) and current constituent files. The collector base does the HTTP,
+``NiftyBrowserTransport`` turns into the in-page POST, spec N1) and current constituent files. The collector base does the HTTP,
 the byte-exact storing and the access rules; here each class names its keys and URLs and refuses bodies that are not
 the data (``check_body``: json and regular expressions only).
 """
 from __future__ import annotations
 
-import http.client
 import json
 import re
-import socket
-import ssl
 import sys
-import threading
-import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Mapping, Sequence
 from urllib.parse import parse_qs, quote, urlsplit
 
-from investos.acquire.base import (AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange, TransportError)
+from investos.acquire.base import (AccessMode, BodyVerdict, BrowserResponse, Collector, Outcome, Response, RunRange,
+                                   TransportError)
 from investos.acquire.gov import (IST, GovLedgerError, HistoryResult, WindowLedger, _BLOCK_REASON, _gap_reasons)
 from investos.acquire.registry import register_adapter
-from investos.acquire.transport import UrllibTransport
+from investos.acquire.browser import RealBrowserTransport
 
-__all__ = ["NiftyHistoryCollector", "NiftyConstituentsCollector", "NiftyTransport", "IndexDef", "INDICES", "HistReq",
+__all__ = ["NiftyHistoryCollector", "NiftyConstituentsCollector", "NiftyBrowserTransport", "ANCHOR_URL", "PROFILE_NAME", "IndexDef", "INDICES", "HistReq",
            "index_by_slug", "estimate_history_requests", "run_daily", "run_history", "run_smoke", "main",
            "MarketHoursError", "GovLedgerError", "ADAPTERS", "HIST_START", "DAILY_LOOKBACK_DAYS", "HIST_SLICE"]
 
@@ -135,70 +131,35 @@ def estimate_history_requests() -> int:
     return len(KINDS) * len(INDICES)
 
 
-# --------------------------------------------------------------------------- transport (spec N1)
-class NiftyTransport(UrllibTransport):
-    """GET for everything except the logical ``/BackPage/`` URLs, which are sent as the site's own JSON POST."""
+# --------------------------------------------------------------------------- transport (spec N1, S1-T15B)
+ANCHOR_URL = f"{BASE}/reports/historical-data"            # the site's own historical-data page (probe 5 Dec 2026)
+PROFILE_NAME = "chrome-profile-niftyindices"              # own Chrome profile and lock: never shared with the other jobs
+HOST = "www.niftyindices.com"
 
-    def get(self, url: str, *, headers: Mapping[str, str], timeout: float) -> Response:
+
+class NiftyBrowserTransport(RealBrowserTransport):
+    """Installed Chrome, true identity, same-origin in-page fetch from the anchor page (decision 0002a, no disguise).
+    The logical ``/BackPage/`` URLs the collector keeps asking for are sent as the page's own JSON POST."""
+
+    def __init__(self, cfg, **kw) -> None:
+        kw.setdefault("allowed_hosts", frozenset({HOST}))
+        kw.setdefault("profile_name", PROFILE_NAME)
+        super().__init__(cfg, **kw)
+        self.set_anchor(ANCHOR_URL)
+
+    def fetch(self, url: str) -> BrowserResponse:
         parts = urlsplit(url)
-        if not parts.path.startswith("/BackPage/"):
-            return super().get(url, headers=headers, timeout=timeout)
+        if not (parts.path.startswith("/BackPage/") and (parts.hostname or "").lower() == HOST):
+            return super().fetch(url)
         cinfo = parse_qs(parts.query, keep_blank_values=True).get("cinfo")
         if not cinfo or len(cinfo) != 1:
             raise TransportError("BackPage URL without exactly one cinfo")
-        body = json.dumps({"cinfo": cinfo[0]}, separators=(",", ":")).encode("utf-8")
-        sent = {k: v for k, v in headers.items() if k.lower() not in ("content-type", "content-length", "cookie", "referer")}
-        sent["Content-Type"] = "application/json; charset=UTF-8"
-        return self._post(parts, url, body, sent, timeout)
-
-    def _post(self, parts, logical_url: str, body: bytes, headers: Mapping[str, str], timeout: float) -> Response:
-        """One POST (http.client, like the base GET): no redirect, no cookie jar, only the given headers plus
-        Host, Content-Length and Connection: close. The whole call is bounded by 4 x timeout."""
-        scheme = parts.scheme.lower()
-        if scheme not in self._schemes or not parts.hostname:
-            raise ValueError(f"URL scheme or host not allowed: {logical_url!r}")
-        deadline = time.monotonic() + 4 * timeout
-        if scheme == "https":
-            conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-                parts.hostname, parts.port, timeout=timeout, context=ssl.create_default_context())
-        else:
-            conn = http.client.HTTPConnection(parts.hostname, parts.port, timeout=timeout)
-        expired = threading.Event()
-        timer: threading.Timer | None = None
-        try:
-            try:
-                conn.connect()
-
-                def _expire(sock=conn.sock) -> None:
-                    expired.set()
-                    try:
-                        sock.shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
-                timer = threading.Timer(max(4 * timeout, 0.001), _expire)
-                timer.daemon = True
-                timer.start()
-                conn.putrequest("POST", parts.path, skip_host=False, skip_accept_encoding=True)
-                for name, value in headers.items():
-                    conn.putheader(name, value)
-                conn.putheader("Content-Length", str(len(body)))
-                conn.putheader("Connection", "close")
-                conn.endheaders(body)
-                r = conn.getresponse()
-                raw = self._read_body(r, deadline)
-                status, hdrs = r.status, self._headers(r.getheaders())
-            except (OSError, http.client.HTTPException, UnicodeError, socket.timeout) as e:
-                if expired.is_set():
-                    raise TransportError("timeout: whole request exceeded 4 x timeout") from None
-                raise TransportError(f"{type(e).__name__}: {e}") from None
-        finally:
-            if timer is not None:
-                timer.cancel()
-            conn.close()
-        if expired.is_set():
-            raise TransportError("timeout: whole request exceeded 4 x timeout")
-        body_out, hdrs = self._decode(raw, hdrs)
-        return Response(status=status, headers=hdrs, body=body_out, url=logical_url)
+        target = f"{parts.scheme}://{parts.netloc}{parts.path}"
+        body = json.dumps({"cinfo": cinfo[0]}, separators=(",", ":"))
+        r = self.post_json(target, body)
+        if r.final_url == target:                             # no redirect: report the logical URL (manifest, ledger)
+            r = replace(r, final_url=url)
+        return r
 
 
 # --------------------------------------------------------------------------- collectors
@@ -229,7 +190,7 @@ class HistReq:
 
 
 class _Base(Collector):
-    access_mode = AccessMode.HONEST
+    access_mode = AccessMode.REAL_BROWSER
     date_keyed = False
     date_check_waiver = None
     archive = False
@@ -346,7 +307,7 @@ def _chosen(slugs: Sequence[str] | None) -> list[IndexDef]:
     return list(INDICES) if slugs is None else [_BY_SLUG[s] for s in slugs]
 
 
-def run_daily(cfg, *, now: datetime, transport, manifest, slugs: Sequence[str] | None = None, dry_run: bool = False,
+def run_daily(cfg, *, now: datetime, browser, manifest, slugs: Sequence[str] | None = None, dry_run: bool = False,
               **ckw):
     _guard(now)
     today = _ist(now).date()
@@ -354,8 +315,8 @@ def run_daily(cfg, *, now: datetime, transport, manifest, slugs: Sequence[str] |
     idxs = _chosen(slugs)
     reqs = [HistReq(k, i, start, today) for i in idxs for k in KINDS]
     ck = [f"{i.slug}/{today.isoformat()}" for i in idxs if i.csv]
-    hist = NiftyHistoryCollector(requests=reqs, transport=transport, manifest=manifest, cfg=cfg, **ckw)
-    cons = NiftyConstituentsCollector(only_keys=ck, transport=transport, manifest=manifest, cfg=cfg, **ckw)
+    hist = NiftyHistoryCollector(requests=reqs, browser=browser, manifest=manifest, cfg=cfg, **ckw)
+    cons = NiftyConstituentsCollector(only_keys=ck, browser=browser, manifest=manifest, cfg=cfg, **ckw)
     rr = RunRange(today, today)
     if dry_run:
         return {hist.source: list(hist.keys(rr)), cons.source: list(cons.keys(rr))}
@@ -365,7 +326,7 @@ def run_daily(cfg, *, now: datetime, transport, manifest, slugs: Sequence[str] |
     return out
 
 
-def run_history(cfg, *, now: datetime, transport, manifest, slugs: Sequence[str] | None = None,
+def run_history(cfg, *, now: datetime, browser, manifest, slugs: Sequence[str] | None = None,
                 max_indices: int | None = None, dry_run: bool = False, **ckw) -> HistoryResult:
     _guard(now)
     ledger = WindowLedger(cfg, "nifty_index_history")
@@ -392,7 +353,7 @@ def run_history(cfg, *, now: datetime, transport, manifest, slugs: Sequence[str]
                 stopped = "market hours"
                 break
         reqs = [HistReq(k, i, HIST_START, end) for k in kinds]
-        res = NiftyHistoryCollector(requests=reqs, transport=transport, manifest=manifest, cfg=cfg, **ckw).run(
+        res = NiftyHistoryCollector(requests=reqs, browser=browser, manifest=manifest, cfg=cfg, **ckw).run(
             RunRange(HIST_START, end))
         ran += 1
         calls += res.http_calls
@@ -407,15 +368,15 @@ def run_history(cfg, *, now: datetime, transport, manifest, slugs: Sequence[str]
     return HistoryResult(len(groups), total, ran, calls, stopped)
 
 
-def run_smoke(cfg, *, now: datetime, transport, manifest, **ckw) -> dict[str, str]:
+def run_smoke(cfg, *, now: datetime, browser, manifest, **ckw) -> dict[str, str]:
     """One request per source (spec N5). A block means the site needs a real browser."""
     _guard(now)
     today = _ist(now).date()
     n50 = _BY_SLUG["nifty-50"]
     req = HistReq("price", n50, today - timedelta(days=_SMOKE_LOOKBACK), today)
     ckey = f"{n50.slug}/{today.isoformat()}"
-    runs = (("nifty_index_history", NiftyHistoryCollector(requests=[req], transport=transport, manifest=manifest, cfg=cfg, **ckw), req.key),
-            ("nifty_constituents", NiftyConstituentsCollector(only_keys=[ckey], transport=transport, manifest=manifest, cfg=cfg, **ckw), ckey))
+    runs = (("nifty_index_history", NiftyHistoryCollector(requests=[req], browser=browser, manifest=manifest, cfg=cfg, **ckw), req.key),
+            ("nifty_constituents", NiftyConstituentsCollector(only_keys=[ckey], browser=browser, manifest=manifest, cfg=cfg, **ckw), ckey))
     out: dict[str, str] = {}
     for src, c, key in runs:
         res = c.run(RunRange(today, today))
@@ -485,30 +446,34 @@ def main(args: list[str], *, notifier=None) -> int:
         return 1
     from investos.acquire.manifest import ManifestStore
     from investos.core.notify import NullNotifier
-    transport = NiftyTransport(max_body_bytes=cfg.collect.max_body_bytes)
     notifier = notifier if notifier is not None else NullNotifier()
     manifest = ManifestStore.from_config(cfg)
     dry = "--dry-run" in flags
     me = sys.modules[__name__]                                     # looked up at call time (tests replace the runs)
+    browser = None
     try:
+        browser = me.NiftyBrowserTransport(cfg)                   # nothing is launched until the first request
         if "--smoke" in flags:
-            for s, v in me.run_smoke(cfg, now=now, transport=transport, manifest=manifest, notifier=notifier).items():
+            for s, v in me.run_smoke(cfg, now=now, browser=browser, manifest=manifest, notifier=notifier).items():
                 print(f"{s}: {v}")
             return 0
         if history:
-            res = me.run_history(cfg, now=now, transport=transport, manifest=manifest, notifier=notifier,
+            res = me.run_history(cfg, now=now, browser=browser, manifest=manifest, notifier=notifier,
                                  max_indices=max_idx or HIST_SLICE, dry_run=dry)
             if res is not None:
                 print(f"history: {res.todo_windows} indices / {res.todo_keys} keys left, ran {res.groups_run}, "
                       f"{res.http_calls} requests" + (f", stopped: {res.stopped}" if res.stopped else ""))
             return 0
-        res = me.run_daily(cfg, now=now, transport=transport, manifest=manifest, notifier=notifier, dry_run=dry)
+        res = me.run_daily(cfg, now=now, browser=browser, manifest=manifest, notifier=notifier, dry_run=dry)
     except MarketHoursError as e:
         print(f"investos collect niftyindices: {e}")
         return 0
     except GovLedgerError as e:
         print(f"investos collect niftyindices: {e}", file=sys.stderr)
         return 1
+    finally:
+        if browser is not None:
+            browser.close()
     for s, r in (res or {}).items():
         print(f"daily {s}: {', '.join(r)}" if dry else f"{s}: {r.status} ({r.http_calls} requests)")
     return 0

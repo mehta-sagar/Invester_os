@@ -87,6 +87,15 @@ _FETCH_JS = """async (a) => {
 }"""
 
 
+# S1-T15B: the same function with one explicit JSON POST (niftyindices.com). Derived from _FETCH_JS so the two cannot
+# drift; _FETCH_JS itself is untouched. No credentials key (the page's own same-origin default), one header.
+_GET_INIT = 'fetch(a.url, { cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(a.timeoutMs) })'
+_POST_INIT = ('fetch(a.url, { method: "POST", headers: { "Content-Type": "application/json; charset=UTF-8" }, '
+              'body: a.body, cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(a.timeoutMs) })')
+assert _FETCH_JS.count(_GET_INIT) == 1
+_POST_JS = _FETCH_JS.replace(_GET_INIT, _POST_INIT)
+
+
 # --------------------------------------------------------------------------- the seam (R-seam)
 @dataclass(frozen=True)
 class FetchResult:
@@ -249,11 +258,19 @@ class _PlaywrightSession:
             return ""
 
     def fetch(self, url: str, timeout_s: float, max_bytes: int) -> FetchResult:
+        return self._run(_FETCH_JS, {"url": url, "timeoutMs": int(timeout_s * 1000), "maxBytes": int(max_bytes)}, url,
+                         max_bytes)
+
+    def fetch_post(self, url: str, body: str, timeout_s: float, max_bytes: int) -> FetchResult:
+        """S1-T15B: one same-origin JSON POST from the page (not part of the BrowserSession protocol the GET users fake)."""
+        return self._run(_POST_JS, {"url": url, "body": body, "timeoutMs": int(timeout_s * 1000),
+                                    "maxBytes": int(max_bytes)}, url, max_bytes)
+
+    def _run(self, js: str, arg: dict, url: str, max_bytes: int) -> FetchResult:
         self._requests.pop(url, None)
         self._responses.pop(url, None)
         try:
-            raw = self._page.evaluate(_FETCH_JS, {"url": url, "timeoutMs": int(timeout_s * 1000),
-                                                  "maxBytes": int(max_bytes)})
+            raw = self._page.evaluate(js, arg)
         except Exception as e:
             raise self._failure(e, "evaluate") from None
         if not isinstance(raw, dict) or raw.get("kind") not in ("ok", "opaqueredirect", "error"):
@@ -421,6 +438,21 @@ class RealBrowserTransport:
         host = (parts.hostname or "").lower()
         if parts.scheme != "https" or host not in self._allowed or "@" in parts.netloc:
             raise ValueError(f"url is not an allowed https URL of {sorted(self._allowed)}")
+        return self._request(url, None)
+
+    def post_json(self, url: str, body: str) -> BrowserResponse:
+        """S1-T15B: one same-origin in-page POST of ``body`` (JSON text) with Content-Type application/json; charset=UTF-8.
+        Same anchoring, limiter, watchdog and response handling as ``fetch``; nothing else about the GET path changes."""
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        if parts.scheme != "https" or host not in self._allowed or "@" in parts.netloc:
+            raise ValueError(f"url is not an allowed https URL of {sorted(self._allowed)}")
+        if not isinstance(body, str):
+            raise ValueError("post_json body must be str")
+        return self._request(url, body)
+
+    def _request(self, url: str, body: str | None) -> BrowserResponse:
+        host = (urlsplit(url).hostname or "").lower()
         cfg = self._cfg
         timeout_s = float(cfg.collect.timeout_s)
         max_bytes = min(int(cfg.collect.max_body_bytes), MAX_BODY_CAP)
@@ -431,7 +463,10 @@ class RealBrowserTransport:
             if blocked is not None:
                 return blocked
             self._limiter.acquire(host, self._interval(host))
-        fr = self._guarded(timeout_s, lambda: session.fetch(url, timeout_s, max_bytes))
+        if body is None:
+            fr = self._guarded(timeout_s, lambda: session.fetch(url, timeout_s, max_bytes))
+        else:
+            fr = self._guarded(timeout_s, lambda: session.fetch_post(url, body, timeout_s, max_bytes))
         resp = self._to_response(url, fr, max_bytes)
         return BrowserResponse(resp.status, resp.headers, resp.body, resp.final_url, self._sent(session, url))
 

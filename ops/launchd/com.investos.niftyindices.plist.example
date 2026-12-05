@@ -5,6 +5,7 @@
   Daily niftyindices.com snapshot (index price, total return, PE PB yield, constituents) at 18:43 local time,
   after the NSE weekday window (08:30 to 16:30 IST). The command refuses to run inside that window anyway.
   A Mac that is asleep at 18:43 runs the job when it wakes. A second run on the same IST day makes no request.
+  Headful Chrome needs the user's GUI session: LimitLoadToSessionType = Aqua runs the agent only while Sagar is logged in.
   The one-time history is started by hand: the history subcommand of investos collect niftyindices, repeated until it reports 0 left.
 -->
 <plist version="1.0">
@@ -34,6 +35,8 @@
     <key>Minute</key>
     <integer>43</integer>
   </dict>
+  <key>LimitLoadToSessionType</key>
+  <string>Aqua</string>
   <key>StandardOutPath</key>
   <string>/Users/example/invester_os/data/ledger/.state/niftyindices.out.log</string>
   <key>StandardErrorPath</key>

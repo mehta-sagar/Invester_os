@@ -5,7 +5,8 @@
 #   2. writes ~/Library/LaunchAgents/com.investos.niftyindices.plist (StartCalendarInterval 18:43) with the real paths
 #   3. plutil -lint, then launchctl bootstrap
 #   4. writes everything to data/ledger/.state/niftyindices-install-<timestamp>.log
-# A source that answers "needs real browser" refuses scripts; do not work around it, tell the Orchestrator.
+# Uses the installed Google Chrome (own profile chrome-profile-niftyindices); Aqua = needs the logged-in desktop session.
+# A source that answers "needs real browser" or a block: stop and tell the Orchestrator, do not work around it.
 # The history is not started here: run `investos collect niftyindices --history` by hand until it reports 0 left.
 set -u
 REPO="${INVESTOS_REPO:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -43,6 +44,7 @@ cat > "$OUT" <<PLIST
     <key>INVESTOS_CONFIG</key><string>$REPO/config/investos.toml</string>
   </dict>
   <key>StartCalendarInterval</key><dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>43</integer></dict>
+  <key>LimitLoadToSessionType</key><string>Aqua</string>
   <key>StandardOutPath</key><string>$STATE/$LABEL.out.log</string>
   <key>StandardErrorPath</key><string>$STATE/$LABEL.err.log</string>
 </dict>
