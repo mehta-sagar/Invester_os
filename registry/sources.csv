@@ -68,3 +68,7 @@ nse_pe_ratio,G,NSE,PE ratio file for all equities,bulk_file,trade date,to_verify
 niftyindices_tri_pe,G-N,NSE Indices,total return index and index PE PB dividend yield,scraper,trade date,to_verify
 amfi_nav,J,AMFI,mutual fund NAV history,bulk_file,publication date,to_verify
 alfred_vintages,N,ALFRED,US macro series as first published (vintages),api,vintage date,to_verify
+icra_rationales,I,ICRA,rating rationale PDFs by sequential id,bulk_file,rationale publication date (first seen),to_verify
+crisil_rationales,I,CRISIL Ratings,rating rationale listing (newest 100) and rationale files,api,rationale publication date,to_verify
+nse_sast_reg29,J,NSE,SAST Regulation 29 substantial acquisition disclosures,api,broadcast date-time,to_verify
+nse_ipo_past_issues,J,NSE,IPO past issues list (weekly snapshot),api,snapshot date,to_verify

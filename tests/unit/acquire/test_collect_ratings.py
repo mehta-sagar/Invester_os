@@ -181,7 +181,7 @@ def test_registry_lines_exist():
 
 def test_sast_row_in_backfill_table():
     from investos.backfill.endpoints import load_endpoints
-    eps = {x.endpoint_id: x for x in load_endpoints(REPO)}
+    eps = load_endpoints(REPO / "config" / "backfill_endpoints.csv")
     x = eps["sast_reg29"]
     assert x.api_path == "/api/corporate-sast-reg29?index=equities&from_date={from}&to_date={to}"
     assert x.status == "to_probe" and x.date_format == "DD-MM-YYYY" and x.date_field == "" and x.end_date is None
