@@ -11,7 +11,7 @@ from investos.acquire.base import Collector
 
 __all__ = ["register_adapter", "adapters", "waived_adapters"]
 
-_ADAPTER_MODULES = ("investos.acquire.rss",)
+_ADAPTER_MODULES = ("investos.acquire.rss", "investos.acquire.gov")
 _REGISTERED: dict[str, type[Collector]] = {}
 
 
