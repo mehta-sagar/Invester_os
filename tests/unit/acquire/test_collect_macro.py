@@ -81,7 +81,7 @@ FADA_PAGE = ('<a href="images/press-release/16ac46ad2e0388FADA Releases Septembe
              "<a href=\"images/press-release/16ad896132aebfFADA_Press_Release_Navratri'26_(Provisional).pdf\">Download</a>"
              '<a href="press-release-list.php?page=1">1</a><a href="press-release-list.php?page=6">6</a>'
              '<a href="images/other/logo.png">l</a>').encode()
-IBBI_ROWS = "".join(f"<tr><td>Public Announcement of CIRP</td><td>0{d}-12-2026</td><td>1{d}-12-2026</td></tr>" for d in range(1, 6))
+IBBI_ROWS = "".join(f"<tr><td>Public Announcement of CIRP</td><td>0{d}-12-2026</td><td>0{d}-11-2026</td></tr>" for d in range(1, 6))
 IBBI_PAGE = (f"<table><tr><th>Type of PA</th></tr>{IBBI_ROWS}</table>"
              '<a href="/public-announcement?page=2">2</a><a href="/public-announcement?page=756">&gt;&gt;</a>').encode()
 CPI_JSON = json.dumps({"data": [{"baseyear": "2012", "year": 2026, "month": "October", "state": "All India",
@@ -215,12 +215,12 @@ def test_B3_bad_index_is_unreadable_and_not_stored(e, body, status):
 
 
 # ================================================================== B4 direct sources
-def run_one(e, cls_name, key, body, status=200, **ckw):
+def run_one(e, cls_name, key, body, status=200, rday=RDAY, **ckw):
     from investos.acquire import gov_macro
     from investos.acquire.base import RunRange
     c = e.make(getattr(gov_macro, cls_name), **ckw)
     e.transport.set(c.url(key), resp(status, body))
-    return c.run(RunRange(RDAY, RDAY)), c
+    return c.run(RunRange(rday, rday)), c
 
 
 def test_B4_cpi_url_empty_year_and_bad_body(e):
@@ -228,9 +228,9 @@ def test_B4_cpi_url_empty_year_and_bad_body(e):
     assert c.url("cpi/2026/" + TODAY) == "https://api.mospi.gov.in/api/cpi/getCPIIndex?base_year=2012&year=2026"
     assert c.url("cpi/2019") == "https://api.mospi.gov.in/api/cpi/getCPIIndex?base_year=2012&year=2019"
     assert r.outcomes["cpi/2026/" + TODAY].value == "fetched" and [p.read_bytes() for p in e.raw_files()] == [CPI_JSON]
-    r2, _ = run_one(e, "MospiCpiCollector", "cpi/2030", CPI_EMPTY)
+    r2, _ = run_one(e, "MospiCpiCollector", "cpi/2030", CPI_EMPTY, years=[2030])
     assert r2.outcomes["cpi/2030"].value == "fetched_empty"
-    r3, _ = run_one(e, "MospiCpiCollector", "cpi/2025", b"<html>error</html>")
+    r3, _ = run_one(e, "MospiCpiCollector", "cpi/2025", b"<html>error</html>", years=[2025])
     assert r3.outcomes["cpi/2025"].value == "unreadable"
 
 
@@ -239,11 +239,11 @@ def test_B4_cga_url_fiscal_year_and_not_published(e):
     c = e.make(CgaAccountsCollector)
     assert c.url("cga/Oct2026") == "https://cga.nic.in/writereaddata/MonthAccount/Oct2026/DATA2627.htm"
     assert c.url("cga/Mar2026") == "https://cga.nic.in/writereaddata/MonthAccount/Mar2026/DATA2526.htm"
-    r, _ = run_one(e, "CgaAccountsCollector", "cga/Oct2026", CGA_HTML)
+    r, _ = run_one(e, "CgaAccountsCollector", "cga/Oct2026", CGA_HTML, months=["cga/Oct2026"])
     assert r.outcomes["cga/Oct2026"].value == "fetched"
-    r2, _ = run_one(e, "CgaAccountsCollector", "cga/Nov2026", b"404 - File or directory not found.", 404)
+    r2, _ = run_one(e, "CgaAccountsCollector", "cga/Nov2026", b"404 - File or directory not found.", 404, months=["cga/Nov2026"])
     assert r2.outcomes["cga/Nov2026"].value == "missing_holiday"
-    r3, _ = run_one(e, "CgaAccountsCollector", "cga/Sep2026", b"<html>no tables</html>")
+    r3, _ = run_one(e, "CgaAccountsCollector", "cga/Sep2026", b"<html>no tables</html>", months=["cga/Sep2026"])
     assert r3.outcomes["cga/Sep2026"].value == "unreadable"
 
 
@@ -251,9 +251,9 @@ def test_B4_ibbi_urls_and_check(e):
     from investos.acquire.gov_macro import IbbiAnnouncementCollector
     c = e.make(IbbiAnnouncementCollector)
     assert c.url("p1/" + TODAY) == IBBI and c.url("p3/" + TODAY) == IBBI + "?page=3" and c.url("page/9") == IBBI + "?page=9"
-    r, _ = run_one(e, "IbbiAnnouncementCollector", "p1/" + TODAY, IBBI_PAGE)
+    r, _ = run_one(e, "IbbiAnnouncementCollector", "p1/" + TODAY, IBBI_PAGE, only_keys=["p1/" + TODAY])
     assert r.outcomes["p1/" + TODAY].value == "fetched"
-    r2, _ = run_one(e, "IbbiAnnouncementCollector", "page/5", b"<html>blank</html>")
+    r2, _ = run_one(e, "IbbiAnnouncementCollector", "page/5", b"<html>blank</html>", pages=[5])
     assert r2.outcomes["page/5"].value == "unreadable"
 
 
@@ -261,7 +261,7 @@ def test_B4_eia_xls_checked(e):
     good = xls(150_000)
     r, c = run_one(e, "EiaWtiCollector", "wti/" + TODAY, good)
     assert c.url("wti/" + TODAY) == EIA and r.outcomes["wti/" + TODAY].value == "fetched"
-    r2, _ = run_one(e, "EiaWtiCollector", "wti/2026-12-04", b"<html>" + b"x" * 200_000)
+    r2, _ = run_one(e, "EiaWtiCollector", "wti/2026-12-04", b"<html>" + b"x" * 200_000, rday=date(2026, 12, 4))
     assert r2.outcomes["wti/2026-12-04"].value == "unreadable"
 
 
