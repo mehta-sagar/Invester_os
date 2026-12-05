@@ -154,7 +154,7 @@ def _collect(args: list[str]) -> int:
         print(f"investos collect rss: access state unreadable: {e}", file=sys.stderr)
         return 1
     try:
-        feeds = rss.load_feeds(rss.feed_table_path(cfg))
+        feeds = rss.load_feed_set(rss.feed_table_path(cfg))
     except rss.FeedTableError as e:
         print(f"investos collect rss: {e}", file=sys.stderr)
         return 2
