@@ -14,6 +14,7 @@ AGENTS="$HOME/Library/LaunchAgents"
 STATE="$REPO/data/ledger/.state"
 LOG="$STATE/gov-install-$(date +%Y%m%dT%H%M%S).log"
 mkdir -p "$STATE" "$AGENTS"
+export INVESTOS_ROOT="$REPO" INVESTOS_CONFIG="$REPO/config/investos.toml"
 exec > >(tee -a "$LOG") 2>&1
 echo "install_gov_job: repo=$REPO bin=$BIN"
 [ -x "$BIN" ] || { echo "ERROR: $BIN not found; create the virtualenv and pip install -e . first"; exit 1; }
@@ -34,6 +35,10 @@ write_plist() {  # label, extra args, schedule xml, extra keys
     <string>$args</string>
   </array>
   <key>WorkingDirectory</key><string>$REPO</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>INVESTOS_ROOT</key><string>$REPO</string>
+    <key>INVESTOS_CONFIG</key><string>$REPO/config/investos.toml</string>
+  </dict>
   $schedule
   <key>StandardOutPath</key><string>$STATE/$label.out.log</string>
   <key>StandardErrorPath</key><string>$STATE/$label.err.log</string>
