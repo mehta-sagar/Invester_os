@@ -71,8 +71,7 @@ def hist_body(kind: str, dates, empty=False) -> bytes:
 
 
 def csv_body(rows=6, header=HEADER) -> bytes:
-    lines = [header] + [f"Company {i} Ltd.,Financial Services,SYM{i},EQ,INE{100000 + i:06d}" .replace("INE", "INE") + "0"
-                        for i in range(rows)]
+    lines = [header] + [f"Company {i} Ltd.,Financial Services,SYM{i},EQ,INE{100000 + i:09d}" for i in range(rows)]
     return ("\n".join(lines) + "\n").encode()
 
 

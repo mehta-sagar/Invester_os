@@ -44,6 +44,11 @@ class UrllibTransport:
 
     # ------------------------------------------------------------------ request
     def get(self, url: str, *, headers: Mapping[str, str], timeout: float) -> Response:
+        return self._send("GET", url, headers=headers, timeout=timeout)
+
+    def _send(self, method: str, url: str, *, headers: Mapping[str, str], timeout: float, body: bytes | None = None,
+              response_url: str | None = None) -> Response:
+        """One request. ``get`` is the only public entry; a subclass may send a body (spec collect_niftyindices N1)."""
         parts = urlsplit(url)
         scheme = parts.scheme.lower()
         if scheme not in self._schemes:
@@ -77,11 +82,13 @@ class UrllibTransport:
                 timer = threading.Timer(max(4 * timeout, 0.001), _expire)
                 timer.daemon = True
                 timer.start()
-                conn.putrequest("GET", target, skip_host=False, skip_accept_encoding=True)
+                conn.putrequest(method, target, skip_host=False, skip_accept_encoding=True)
                 for name, value in headers.items():
                     conn.putheader(name, value)
+                if body is not None:
+                    conn.putheader("Content-Length", str(len(body)))
                 conn.putheader("Connection", "close")
-                conn.endheaders()
+                conn.endheaders(body)
                 r = conn.getresponse()
                 raw = self._read_body(r, deadline)
                 status = r.status
@@ -100,7 +107,7 @@ class UrllibTransport:
         if cl is not None and cl.strip().isdigit() and int(cl) != len(raw):
             raise TransportError(f"incomplete read: got {len(raw)} of {cl} bytes")
         body, hdrs = self._decode(raw, hdrs)
-        return Response(status=status, headers=hdrs, body=body, url=url)
+        return Response(status=status, headers=hdrs, body=body, url=response_url or url)
 
     # ------------------------------------------------------------------ helpers
     def _read_body(self, r: http.client.HTTPResponse, deadline: float) -> bytes:
