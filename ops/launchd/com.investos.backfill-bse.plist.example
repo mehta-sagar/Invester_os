@@ -2,9 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   Example only (S1-T10): the BSE backfill group, a second job that runs next to com.investos.backfill (the NSE group).
-  Install with ops/install_backfill_bse.command, after one supervised `investos backfill probe --group bse`.
-  Every evening at 18:07 it runs, in one shell with caffeinate: `investos backfill probe --group bse` (re-measures the
-  endpoints whose table row changed or whose probe is old; cheap otherwise) and then `investos backfill run --group bse`.
+  Install with ops/install_backfill_bse.command, after one supervised `investos backfill probe the group option  bse`.
+  Every evening at 18:07 it runs, in one shell with caffeinate: `investos backfill probe the group option  bse` (re-measures the
+  endpoints whose table row changed or whose probe is old; cheap otherwise) and then `investos backfill run the group option  bse`.
   The runner works inside the [backfill] window (for example 18:00 to 08:00 IST), spends its own night budget and ramp,
   keeps its own state under data/ledger/.state/backfill-bse and its own Chrome profile (chrome-profile-backfill-bse), and
   never touches the NSE state. Never during market hours (08:30 to 16:30 IST, Monday to Friday).
