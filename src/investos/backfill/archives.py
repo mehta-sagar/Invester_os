@@ -15,7 +15,7 @@ from investos.backfill.endpoints import Endpoint, anchor_full, build_url, parse_
 
 __all__ = ["parse_file", "file_rows", "weekdays", "probe_file", "FILE_KINDS"]
 
-FILE_KINDS = ("@zip_csv", "@mto_dat", "@csv", "@zip_csv_named", "@oi_csv", "@ban_txt", "@csv_snapshot")      # S1-T10: @csv (plain), @zip_csv_named (day in the member name)
+FILE_KINDS = ("@zip_csv", "@mto_dat", "@csv", "@zip_csv_named", "@oi_csv", "@ban_txt", "@csv_snapshot", "@ind_close")      # S1-T10: @csv (plain), @zip_csv_named (day in the member name)
 _TRADE_DATE_RE = re.compile(r"Trade Date <([^>]*)>")
 _ONE_DAY = timedelta(days=1)
 
@@ -38,6 +38,8 @@ def parse_file(kind: str, date_field: str, body: bytes) -> tuple[int, set[date]]
         return _ban_txt(body)
     if kind == "@csv_snapshot":
         return _snapshot(date_field, body)
+    if kind == "@ind_close":
+        return _ind_close(date_field, body)
     raise ValueError(f"unknown file kind {kind!r}")
 
 
@@ -106,6 +108,22 @@ def _snapshot(date_field: str, body: bytes) -> tuple[int, set[date]]:
     if n == 0:
         raise ValueError("invalid csv: no data rows")
     return n, set()
+
+
+IND_CLOSE_MIN_ROWS = 20          # the 2012 files hold about 30 index rows, 2026 about 169; fewer is a truncated or wrong file
+
+
+def _ind_close(date_field: str, body: bytes) -> tuple[int, set[date]]:
+    """S1-T17: the daily all-index close csv (`Index Name,Index Date,...`, dates DD-MM-YYYY); every row must carry a usable
+    ``date_field`` day (returned as the day set, the collector compares it to the window day); at least 20 rows."""
+    text = _text(body, "csv")
+    head = next(csv.reader(io.StringIO(text)), None) or []
+    if "Index Name" not in [h.strip() for h in head]:
+        raise ValueError("invalid csv: no Index Name column")
+    n, days = _read_csv(date_field, text)
+    if n < IND_CLOSE_MIN_ROWS:
+        raise ValueError(f"invalid csv: {n} index rows, fewer than {IND_CLOSE_MIN_ROWS}")
+    return n, days
 
 
 _NAME_DAY_RE = re.compile(r"(?<![0-9])([0-9]{2})([0-9]{2})([0-9]{2})(?![0-9])")
