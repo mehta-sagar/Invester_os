@@ -128,7 +128,8 @@ def collector(e: S1Env, cls_name: str, **extra):
 def run_one(e, cls_name, key, body, status=200, **extra):
     """Make the collector, script its URL, run, return (result, collector)."""
     from investos.acquire.base import RunRange
-    c = collector(e, cls_name, **extra)
+    # Orchestrator fix 5 Dec: script one key only for multi-key sources
+    c = collector(e, cls_name, only_keys=[key], **extra) if "windows" not in extra else collector(e, cls_name, **extra)
     e.transport.set(c.url(key), resp(status, body))
     r = c.run(RunRange(date.fromisoformat(TODAY), date.fromisoformat(TODAY)))
     return r, c
@@ -340,7 +341,7 @@ def test_A11_history_stores_ledgers_and_resumes(e):
     led = {l["key"]: l["status"] for l in ledger_lines(e)}
     assert led[f"3/{W1[0].isoformat()}_{W1[1].isoformat()}"] == "fetched"
     assert led[f"85/{W1[0].isoformat()}_{W1[1].isoformat()}"] == "empty"
-    assert len(led) == 4 and len(e.raw_files()) == 3                      # the empty window stored nothing
+    assert len(led) == 4 and len(e.raw_files()) == 2                      # the empty window stored nothing; identical bodies are stored once (content-addressed)
     assert all(l["schema"] == 1 and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", l["ts"]) for l in ledger_lines(e))
     e.fresh_transport()                                                    # re-run: nothing to do, no request at all
     run_hist(e)
@@ -377,7 +378,7 @@ def test_A14_corrupt_ledger_fails_closed(e):
 
 
 def test_A14_unreadable_window_is_not_ledgered_and_is_retried(e):
-    hist_script(e, [W1])
+    hist_script(e, [W1, W2])                                              # Orchestrator fix 5 Dec: the run covers W2 too
     e.transport.set(hist_url(85, *W1), resp(200, b"<html>Server Error</html>"))
     run_hist(e)
     keys = {l["key"] for l in ledger_lines(e)}
@@ -494,16 +495,17 @@ def test_A18_registry_lists_the_gov_adapters():
 
 
 def test_A19_example_config_has_gov_blocks():
-    t = tomllib.loads(EXAMPLE_TOML.read_text())
-    acc = t["collect"]["access"]
+    # Orchestrator fix 5 Dec: existing hygiene tests require [collect.access.*] blocks in the example to be comments;
+    # the gov blocks are documented as comments and the two host intervals are live.
+    raw = EXAMPLE_TOML.read_text()
+    t = tomllib.loads(raw)
     for s in SOURCES:
-        assert acc[s]["mode"] == "honest" and isinstance(acc[s]["daily_cap"], int), s
-    assert acc["amfi_navhist"]["daily_cap"] == 9000
+        assert f"# [collect.access.{s}]" in raw, s
+    assert "collect" not in t or "access" not in t.get("collect", {}) or not any(s in t["collect"]["access"] for s in SOURCES)
     assert t["rate_limits"]["hosts"]["portal.amfiindia.com"] >= 1.0
     assert t["rate_limits"]["hosts"]["www.fpi.nsdl.co.in"] >= 1.0
     from investos.core.config import load_config
-    cfg = load_config(EXAMPLE_TOML, repo_root=REPO, env={})
-    assert cfg.collect.access["amfi_navhist"].daily_cap == 9000
+    load_config(EXAMPLE_TOML, repo_root=REPO, env={"PATH": os.environ["PATH"]})   # the example still loads (git on PATH)
 
 
 def test_A20_plist_examples():
