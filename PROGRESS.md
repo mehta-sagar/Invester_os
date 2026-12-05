@@ -24,3 +24,4 @@ Next task: first live RSS poll on the Mac (`investos collect rss --once`) and la
 - 2026-12-05 S1-T16 merged: official delisted lists (BSE 25,282 rows from Oct 2013 incl. about 1,700 equity delistings; NSE orders page). Weekly job Saturday 17:20 (moved from 18:20: the night jobs hold the Chrome profiles).
 - 2026-12-05 S1-T15 merged: niftyindices, 55 indices with full history in one request each (about 165 POSTs) + constituents with sector. Root 3300.
 - 2026-12-05 S1-T15B merged: niftyindices moved to real Chrome (site refuses scripts); additive in-page POST (GET JS pinned by sha256); own profile chrome-profile-niftyindices. Non-root 3325.
+- 2026-12-05 S1-T17 merged: NSE all-index daily file 2012-04+ (about 3,700 requests, under half a night). niftyindices paused: it stalls automated Chrome (no stealth); index history now from NSE archives.
