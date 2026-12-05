@@ -384,10 +384,11 @@ def run_global(cfg, *, now: datetime, transport, manifest, dry_run: bool = False
 
 
 # --------------------------------------------------------------------------- CLI
-ONLY = ("option_chain", "gift_nifty", "global")
-USAGE = "usage: investos collect recorders [--only option_chain|gift_nifty|global] [--dry-run] [--headless]"
+ONLY = ("option_chain", "gift_nifty", "global", "nse_snapshots", "india_public")   # last two: S1-T20, snapshots.py
+USAGE = "usage: investos collect recorders [--only option_chain|gift_nifty|global|nse_snapshots|india_public] [--dry-run] [--headless]"
 _SOURCES_OF = {"option_chain": ("nse_oc_meta", "nse_optionchain"), "gift_nifty": ("nseix_gift",),
-               "global": ("fred_global",)}
+               "global": ("fred_global",), "nse_snapshots": ("nse_snapshot",),
+               "india_public": ("ccil_tenor_yields", "fbil_daily", "imd_rainfall")}
 
 
 def _execute(cfg, only: str | None, dry: bool, headless: bool, notifier=None) -> int:
@@ -397,11 +398,28 @@ def _execute(cfg, only: str | None, dry: bool, headless: bool, notifier=None) ->
     now = _now()
     notifier = notifier if notifier is not None else NullNotifier()
     manifest = ManifestStore.from_config(cfg)
-    chosen = [only] if only else ["global", "gift_nifty", "option_chain"]
+    chosen = [only] if only else ["global", "gift_nifty", "option_chain", "nse_snapshots", "india_public"]
     http = UrllibTransport(max_body_bytes=cfg.collect.max_body_bytes)
     for name in chosen:
         if name == "global":
             out = run_global(cfg, now=now, transport=http, manifest=manifest, dry_run=dry, notifier=notifier)
+        elif name == "india_public":
+            from investos.acquire.snapshots import run_public
+            out = run_public(cfg, now=now, transport=http, manifest=manifest, dry_run=dry, notifier=notifier)
+        elif name == "nse_snapshots":
+            from investos.acquire import snapshots
+            from investos.acquire.browser import RealBrowserTransport
+            if dry:
+                res = snapshots.run_nse_snapshots(cfg, now=now, browser=None, manifest=manifest, set_anchor=None, dry_run=True,
+                                                  notifier=notifier)
+                print(f"nse_snapshots: {res.status} {res.stages}")
+                continue
+            with RealBrowserTransport(cfg, allowed_hosts=frozenset({NSE_HOST, snapshots.NSE_ARCHIVE_HOST}), headless=headless,
+                                      profile_name=PROFILE_NAME) as browser:
+                res = snapshots.run_nse_snapshots(cfg, now=now, browser=browser, manifest=manifest,
+                                                  set_anchor=browser.set_anchor, notifier=notifier)
+            print(f"nse_snapshots: {res.status} ({res.requests} requests)")
+            continue
         elif name == "gift_nifty":
             out = run_gift(cfg, now=now, transport=http, manifest=manifest, dry_run=dry, notifier=notifier)
         else:
@@ -461,8 +479,9 @@ def main(args: list[str], *, notifier=None) -> int:
         print(f"investos collect recorders: access state unreadable: {e}", file=sys.stderr)
         return 1
     if "--dry-run" not in flags:
-        need = [x for x in _SOURCES_OF["option_chain"] if "option_chain" in ([only] if only else ONLY)
-                and getattr(cfg.collect.access.get(x), "daily_cap", None) is None]
+        chosen_now = [only] if only else ONLY
+        need = [x for k in ("option_chain", "nse_snapshots") if k in chosen_now for x in _SOURCES_OF[k]
+                if getattr(cfg.collect.access.get(x), "daily_cap", None) is None]
         if need:
             print("investos collect recorders: config needs [collect.access.%s] with mode = \"real_browser\" and daily_cap "
                   "(see config/investos.example.toml)" % "] and [collect.access.".join(need), file=sys.stderr)

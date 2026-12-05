@@ -68,3 +68,9 @@ nse_pe_ratio,G,NSE,PE ratio file for all equities,bulk_file,trade date,to_verify
 niftyindices_tri_pe,G-N,NSE Indices,total return index and index PE PB dividend yield,scraper,trade date,to_verify
 amfi_nav,J,AMFI,mutual fund NAV history,bulk_file,publication date,to_verify
 alfred_vintages,N,ALFRED,US macro series as first published (vintages),api,vintage date,to_verify
+nse_fiidii_snapshot,N,NSE,FII/DII daily cash (latest day only; daily recorder),browser_agent,fetch time of the snapshot,to_verify
+nse_surveillance_snapshot,H,NSE,ASM and GSM lists (daily recorder),browser_agent,fetch time of the snapshot,to_verify
+nse_holiday_lots_snapshot,Q,NSE,trading holidays and F&O lot sizes (weekly recorder),browser_agent,fetch time of the snapshot,to_verify
+ccil_tenor_yields,M,CCIL,tenor-wise indicative G-sec yields (daily recorder),scraper,fetch time of the snapshot,to_verify
+fbil_daily,M,FBIL,reference rates and overnight MIBOR 12M (daily recorder; private research only),api,fetch time of the snapshot,to_verify
+imd_rainfall,M,IMD,district rainfall departure daily (daily recorder; data inline in page),scraper,fetch time of the snapshot,to_verify

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the three launchd jobs of the day-one recorders (spec collect_recorders R7) on Sagar's Mac.
+# Installs the five launchd jobs of the day-one recorders (spec collect_recorders R7) on Sagar's Mac.
 # Double-click or run from Terminal. Safe to run again: it boots out the old jobs first.
 #   1. writes ~/Library/LaunchAgents/com.investos.recorders-oc / -gift / -global .plist with the real repo and virtualenv
 #      paths and INVESTOS_ROOT / INVESTOS_CONFIG in EnvironmentVariables, each checked with plutil -lint
@@ -61,13 +61,17 @@ weekdays() {  # hour minute [hour minute ...] -> StartCalendarInterval for Monda
 echo "--- smoke test"
 ( cd "$REPO" && "$BIN" collect recorders --only global ) || echo "WARNING: global smoke exited non-zero"
 ( cd "$REPO" && "$BIN" collect recorders --only gift_nifty --dry-run ) || echo "WARNING: gift dry run exited non-zero"
+( cd "$REPO" && "$BIN" collect recorders --only nse_snapshots --dry-run ) || echo "WARNING: nse snapshots dry run exited non-zero"
+( cd "$REPO" && "$BIN" collect recorders --only india_public ) || echo "WARNING: india_public smoke exited non-zero (4 honest requests)"
 ( cd "$REPO" && "$BIN" collect recorders --only option_chain --dry-run ) || echo "WARNING: option chain dry run exited non-zero"
 
 write_plist com.investos.recorders-oc option_chain "$(weekdays 18 35)"
 write_plist com.investos.recorders-gift gift_nifty "$(weekdays 8 45 15 40 23 5)"
+write_plist com.investos.recorders-nse nse_snapshots "$(weekdays 18 25)"
+write_plist com.investos.recorders-public india_public '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>19</integer><key>Minute</key><integer>10</integer></dict>'
 write_plist com.investos.recorders-global global '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>7</integer><key>Minute</key><integer>50</integer></dict>'
 UID_NOW="$(id -u)"
-for label in com.investos.recorders-oc com.investos.recorders-gift com.investos.recorders-global; do
+for label in com.investos.recorders-oc com.investos.recorders-gift com.investos.recorders-global com.investos.recorders-nse com.investos.recorders-public; do
   launchctl bootout "gui/$UID_NOW/$label" 2>/dev/null
   launchctl bootstrap "gui/$UID_NOW" "$AGENTS/$label.plist" && echo "bootstrapped $label" || echo "ERROR: bootstrap $label failed"
 done

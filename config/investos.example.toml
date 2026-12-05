@@ -20,6 +20,9 @@ default_interval_s = 0.35
 "nsearchives.nseindia.com" = 1.0
 "www.nseindia.com" = 2.5
 "www.nseindia.in" = 2.5
+"www.ccilindia.com" = 1.0
+"www.fbil.org.in" = 1.0
+"mausam.imd.gov.in" = 1.0
 "api.bseindia.com" = 2.5
 "www.rbi.org.in" = 1.0
 "www.sebi.gov.in" = 1.0
@@ -100,6 +103,23 @@ max_body_bytes = 536870912
 # [collect.access.fred_global]
 # mode = "honest"
 # daily_cap = 30              # 9 series a day
+
+# Daily snapshot recorders (S1-T20, src/investos/acquire/snapshots.py), run by `investos collect recorders --only nse_snapshots`
+# (18:25, same Chrome profile as the option chain, never 08:30 to 16:30 IST) and `--only india_public` (19:10).
+# nse_snapshot: FII/DII, ASM, GSM daily + holiday-master and fo_mktlots.csv once per ISO week = 5 requests, 6 anchors at most.
+# CCIL, FBIL and IMD are honest GET (4 requests a day). FBIL: raw kept for private research only (terms mention subscription).
+# [collect.access.nse_snapshot]
+# mode = "real_browser"
+# daily_cap = 40
+# [collect.access.ccil_tenor_yields]
+# mode = "honest"
+# daily_cap = 10
+# [collect.access.fbil_daily]
+# mode = "honest"
+# daily_cap = 10
+# [collect.access.imd_rainfall]
+# mode = "honest"
+# daily_cap = 10
 
 # NSE archive feeds are read through the installed Chrome (decision 0002a, access mode real_browser; needs
 # `pip install 'investos[browser]'`). Copy this block, uncommented, into your local config/investos.toml.
