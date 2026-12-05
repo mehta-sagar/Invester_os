@@ -1,0 +1,180 @@
+"""NSE end-of-day archive FILES in the backfill (spec collect_backfill, addendum "S1-T9 archives", H1-H8).
+
+A file endpoint is a table row whose ``rows_path`` starts with ``@``: ``@zip_csv`` (a zip holding one CSV, ``date_field``
+names its date column) or ``@mto_dat`` (the MTO delivery text file). One window is one weekday. This module holds the
+pure parts (reading a file, the weekday plan) and the probe of a file endpoint."""
+from __future__ import annotations
+
+import csv
+import io
+import re
+from datetime import date, timedelta
+
+from investos.acquire.base import UnsafeArchiveError, safe_unzip
+from investos.backfill.endpoints import Endpoint, anchor_full, build_url, parse_day
+
+__all__ = ["parse_file", "file_rows", "weekdays", "probe_file", "FILE_KINDS"]
+
+FILE_KINDS = ("@zip_csv", "@mto_dat")
+_TRADE_DATE_RE = re.compile(r"Trade Date <([^>]*)>")
+_ONE_DAY = timedelta(days=1)
+
+
+def parse_file(kind: str, date_field: str, body: bytes) -> tuple[int, set[date]]:
+    """(data rows, the distinct trade dates the file carries). ValueError with the reason when the body is no such file."""
+    if body.lstrip()[:1] == b"<":
+        raise ValueError("not json rows: an HTML page instead of a file")
+    if kind == "@zip_csv":
+        return _zip_csv(date_field, body)
+    if kind == "@mto_dat":
+        return _mto(body)
+    raise ValueError(f"unknown file kind {kind!r}")
+
+
+def _zip_csv(date_field: str, body: bytes) -> tuple[int, set[date]]:
+    try:
+        members = safe_unzip(body)
+    except UnsafeArchiveError as e:
+        raise ValueError(f"invalid zip: {e}") from None
+    if len(members) != 1 or not members[0][0].lower().endswith(".csv"):
+        raise ValueError(f"invalid zip: expected one .csv member, got {[m[0] for m in members][:3]}")
+    try:
+        text = members[0][1].decode("utf-8-sig")
+    except UnicodeError:
+        raise ValueError("invalid zip: the csv is not text") from None
+    rd = csv.reader(io.StringIO(text))
+    head = next(rd, None)
+    if not head or date_field not in head:
+        raise ValueError(f"invalid csv: no {date_field} column")
+    i, days, n = head.index(date_field), set(), 0
+    for row in rd:
+        if not row:
+            continue
+        day = parse_day(row[i]) if i < len(row) else None
+        if day is None:
+            raise ValueError(f"row without a usable {date_field} value")
+        days.add(day)
+        n += 1
+    if n == 0:
+        raise ValueError("invalid csv: no data rows")
+    return n, days
+
+
+def _mto(body: bytes) -> tuple[int, set[date]]:
+    try:
+        lines = body.decode("utf-8").splitlines()
+    except UnicodeError:
+        raise ValueError("invalid MTO file: not text") from None
+    m = next((_TRADE_DATE_RE.search(l) for l in lines[:6] if _TRADE_DATE_RE.search(l)), None)
+    day = parse_day(m.group(1)) if m else None
+    if day is None:
+        raise ValueError("invalid MTO file: no 'Trade Date <DD-MON-YYYY>' line")
+    n = sum(1 for l in lines if l.startswith("20,"))
+    if n == 0:
+        raise ValueError("invalid MTO file: no data rows")
+    return n, {day}
+
+
+def file_rows(kind: str, date_field: str, body: bytes) -> int:
+    """Rows read back from stored bytes: 0 for a stored body that is not a file (the 404 page of an empty day)."""
+    try:
+        return parse_file(kind, date_field, body)[0]
+    except ValueError:
+        return 0
+
+
+def weekdays(a: date, b: date) -> list[date]:
+    out, d = [], a
+    while d <= b:
+        if d.weekday() < 5:
+            out.append(d)
+        d += _ONE_DAY
+    return out
+
+
+# --------------------------------------------------------------------------- the probe of a file endpoint (H6)
+def probe_file(ep: Endpoint, browser, *, clock, now_ist: date, store, report: list, hostname, on_block, run_id: str,
+               max_requests: int):
+    from investos.acquire.base import TransportError
+    from investos.backfill.probe import BLOCK_STATUSES, ProbeBlocked, _Probe, _Stop, _TransportStop, _DEFAULT_SOURCE
+    from investos.backfill.endpoints import ARCHIVE_ORIGIN
+
+    class FileProbe(_Probe):
+        def run(self):
+            self.origin = self.api_origin = ARCHIVE_ORIGIN
+            last = self.today - _ONE_DAY if ep.end_date is None else min(self.today - _ONE_DAY, ep.end_date)
+            days = weekdays(ep.start_date, last)
+            if not days:
+                self.reasons.append("no weekday between start_date and the last completed day")
+                return self._file_result()
+            picks = [days[0], days[min(len(days) - 1, 10)], days[len(days) // 2], days[-1]]
+            spare = [days[min(1, len(days) - 1)], days[-2] if len(days) > 1 else days[-1]]
+            tried: list[date] = []
+            ok = 0
+            try:
+                self._anchor()
+                for d in picks + spare:
+                    if d in tried or (d in spare and ok >= 2):
+                        continue
+                    tried.append(d)
+                    ok += self._one(d)
+                if ok < 2 and not self.reasons:
+                    self.reasons.append(f"only {ok} of {len(tried)} sampled days returned a file")
+            except _Stop as e:
+                self.reasons.append(str(e))
+                self.inconclusive = isinstance(e, _TransportStop) and len(self.reasons) == 1
+            return self._file_result()
+
+        def _one(self, d: date) -> int:
+            if self.n >= self.limit:
+                raise _Stop(f"request limit {self.limit} reached")
+            url = build_url(ep, self.origin, d, d)
+            self.n += 1
+            pace = getattr(browser, "pace", None)
+            if pace is not None:
+                pace(url)
+            try:
+                resp = browser.fetch(url)
+            except TransportError as te:
+                resp = self._refresh_and_retry(url, te)
+            if resp.status in BLOCK_STATUSES:
+                if on_block is not None:
+                    on_block(url, resp.status)
+                raise ProbeBlocked(url, resp.status)
+            key = f"{ep.endpoint_id}/{self.probe_id}/{self.n}"
+            if resp.status == 404:
+                self.req_lines.append(f"- `{key}` {d} http 404 (no file, not stored)")
+                return 0
+            if not 200 <= resp.status <= 299:
+                self.req_lines.append(f"- `{key}` {d} http {resp.status} (not stored)")
+                raise _Stop(f"http {resp.status} for {d}")
+            body = bytes(resp.body)
+            try:
+                n, days_in = parse_file(ep.rows_path, ep.date_field, body)
+            except ValueError as e:
+                self.req_lines.append(f"- `{key}` {d} {e}")
+                raise _Stop(f"{d}: {e}") from None
+            if days_in != {d}:
+                self.req_lines.append(f"- `{key}` {d} dates in file {sorted(days_in)}")
+                raise _Stop(f"{d}: the file carries {sorted(x.isoformat() for x in days_in)}")
+            self.store.store(_DEFAULT_SOURCE, body, url=url, source_version="backfill-v1", logical_key=key,
+                             run_id=self.run_id, fetched_at=self.clock(), access_mode="real_browser",
+                             request_headers=resp.request_headers, final_url=resp.final_url or url,
+                             fetch_host=self.hostname())
+            self.req_lines.append(f"- `{key}` {d} rows {n}")
+            self.max_n = max(self.max_n, n)
+            return 1
+
+        def _file_result(self):
+            return self._result("", None, "", earliest=ep.start_date, tod="", window=1, rpd=None, cap=None, under=False)
+
+    p = FileProbe(ep, browser, clock=clock, now_ist=now_ist, store=store, report=report, symbols=None,
+                  hostname=hostname, on_block=on_block, run_id=run_id, max_requests=max_requests)
+    p.rows_path, p.date_field, p.incl = ep.rows_path, ep.date_field, None
+    try:
+        res = p.run()
+    finally:
+        report.extend([f"## {ep.endpoint_id}", "", f"- page: {anchor_full(ep)}", f"- requests: {p.n}"])
+    from investos.backfill.probe import _result_lines
+    report.extend(_result_lines(res, p))
+    return res

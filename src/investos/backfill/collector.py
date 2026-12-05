@@ -12,7 +12,8 @@ from typing import ClassVar, Iterable, Mapping, Sequence
 from urllib.parse import urldefrag, urlparse
 
 from investos.acquire.base import (AccessMode, BodyVerdict, Collector, Outcome, Response, RunRange, TransportError,
-                                   _FLOOR_INTERVAL_S, _Stop)
+                                   _FLOOR_INTERVAL_S, _Rec, _Stop)
+from investos.backfill.archives import file_rows, parse_file
 from investos.backfill.endpoints import Endpoint, build_url, parse_day
 from investos.backfill.ledger import WindowKey
 from investos.backfill.planner import symbol_parts
@@ -53,6 +54,8 @@ def total_of(body: bytes, total_path: str) -> int:
 
 def window_rows(ep: Endpoint, rows_path: str, body: bytes) -> int:
     """The row count of a stored window: the response's total for a paginated endpoint (G9), else the rows in the body."""
+    if ep.is_file:                                          # S1-T9: archive file: data rows, 0 for a stored 404 page
+        return file_rows(ep.rows_path, ep.date_field, body)
     rows = rows_of(body, rows_path)
     return len(rows) if ep.total_path is None else total_of(body, ep.total_path)
 
@@ -81,6 +84,8 @@ class BackfillCollector(Collector):
 
     def check_body(self, key: str, resp: Response) -> BodyVerdict:
         w, p = self._wins[key], self._probe
+        if self._ep.is_file:
+            return self._check_file(w, resp)
         try:
             rows = rows_of(resp.body, p.rows_path)
         except ValueError as e:
@@ -99,6 +104,20 @@ class BackfillCollector(Collector):
         if bad:
             return BodyVerdict(Outcome.UNREADABLE, bad)
         return BodyVerdict(Outcome.FETCHED, record_count=len(rows))
+
+    def _check_file(self, w: WindowKey, resp: Response) -> BodyVerdict:
+        """S1-T9 (H4): a 2xx body must be the file of the window's day (a 404 never gets here: see ``_judge``)."""
+        if not 200 <= resp.status <= 299:
+            return BodyVerdict(Outcome.UNREADABLE, f"http {resp.status}")
+        ep = self._ep
+        try:
+            n, days = parse_file(ep.rows_path, ep.date_field, resp.body)
+        except ValueError as e:
+            return BodyVerdict(Outcome.UNREADABLE, str(e))
+        if days != {w.start}:
+            return BodyVerdict(Outcome.UNREADABLE, "date outside window: file carries "
+                               + ", ".join(sorted(d.isoformat() for d in days)) + f", window is {w.start}")
+        return BodyVerdict(Outcome.FETCHED, record_count=n)
 
     def _dates_outside(self, w: WindowKey, rows: list) -> str:
         """The in-file date check (R8a): "" when every row's date field lies in the window, else the reason."""
@@ -120,6 +139,9 @@ class BackfillCollector(Collector):
         `failed` line for the window): the base's `_judge` turns exceptions of `check_body` into UNREADABLE, so the stop
         is kept aside and raised here, where `_do_key` handles it."""
         self._page_stop = None
+        if self._ep.is_file and resp.status == 404:           # S1-T9 (H4): no file that day: the page is kept as evidence
+            e = self._store(key, resp.body, url, received_at, final_url, sent)
+            return _Rec(Outcome.FETCHED_EMPTY, "http 404: no file for this day", [(e.logical_key, e.sha256)])
         rec = super()._judge(key, url, resp, received_at, final_url, sent)
         if self._page_stop is not None:
             stop, self._page_stop = self._page_stop, None

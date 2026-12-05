@@ -90,6 +90,9 @@ def plan_windows(ep: Endpoint, probe, end: date, *, calendar=None, done: Iterabl
     last = end - _ONE_DAY if ep.end_date is None else min(end - _ONE_DAY, ep.end_date)
     if first > last:
         return []
+    if ep.is_file:                                          # S1-T9: one window per weekday, no splitting, no calendar
+        return [WindowKey(ep.endpoint_id, d, d) for d in (first + timedelta(days=i) for i in range((last - first).days + 1))
+                if d.weekday() < 5]
     if getattr(probe, "mode", "") == "per_company":
         if not symbols:
             raise ValueError("per_company mode needs the symbol list")
