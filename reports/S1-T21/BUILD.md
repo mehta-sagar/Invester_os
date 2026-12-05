@@ -58,7 +58,7 @@ daily_cap = 9000
 Host intervals: no new host, so no change (`www.bseindia.com` 0.35 and `api.bseindia.com` 2.5 are lifted to the shared 2.5 s floor by LIMITER_GROUPS).
 
 ## Existing test that needs a change (not edited, per the brief)
-`tests/unit/acquire/test_backfill_groups_bse.py::test_shipped_bse_table_exists_with_three_rows_status_to_probe_and_group_bse` asserts `list(eps) == IDS` (3 ids) and loops over every shipped row checking `max_window_days == 1`. Appending any BSE row breaks it. Root suite: 3362 passed, 1 failed (this test), 5 skipped. Needed edit (as S1-T17 did for NSE): compare `list(eps)[:3] == IDS` and 7 rows, and restrict the `max_window_days == 1` check to the file and announcement rows (`bse_corp_actions` is 31). Everything else is green.
+`tests/unit/acquire/test_backfill_groups_bse.py::test_shipped_bse_table_exists_with_three_rows_status_to_probe_and_group_bse` asserts `list(eps) == IDS` (3 ids) and loops over every shipped row checking `max_window_days == 1`. Appending any BSE row breaks it. Root suite: 3362 passed, 1 failed (this test), 5 skipped. Needed edit (as S1-T17 did for NSE): compare `list(eps)[:3] == IDS` and 7 rows, and restrict the `max_window_days == 1` check to the file and announcement rows (`bse_corp_actions` is 31). Everything else is green. Non-root suite: 3364 passed, 2 failed, 2 skipped: the same test, plus `test_backfill_archives::test_night_downloads_every_weekday_byte_exact...`, the known flaky test in TASKS.md BACKLOG (passes alone: 26 passed).
 
 ## Risks
 - Corporate-actions row cap and window width are guesses; a too-wide window is split by the F4 rule, but a cap that is not a round number would pass silently until the audit (every 50th window) catches it.
