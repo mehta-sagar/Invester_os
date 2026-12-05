@@ -384,7 +384,8 @@ def run_global(cfg, *, now: datetime, transport, manifest, dry_run: bool = False
 
 
 # --------------------------------------------------------------------------- CLI
-ONLY = ("option_chain", "gift_nifty", "global", "nse_snapshots", "india_public")   # last two: S1-T20, snapshots.py
+ONLY = ("option_chain", "gift_nifty", "global")                  # a run without --only
+ONLY_EXTRA = ("nse_snapshots", "india_public")                  # S1-T20 (snapshots.py): own launchd jobs, chosen with --only
 USAGE = "usage: investos collect recorders [--only option_chain|gift_nifty|global|nse_snapshots|india_public] [--dry-run] [--headless]"
 _SOURCES_OF = {"option_chain": ("nse_oc_meta", "nse_optionchain"), "gift_nifty": ("nseix_gift",),
                "global": ("fred_global",), "nse_snapshots": ("nse_snapshot",),
@@ -398,7 +399,7 @@ def _execute(cfg, only: str | None, dry: bool, headless: bool, notifier=None) ->
     now = _now()
     notifier = notifier if notifier is not None else NullNotifier()
     manifest = ManifestStore.from_config(cfg)
-    chosen = [only] if only else ["global", "gift_nifty", "option_chain", "nse_snapshots", "india_public"]
+    chosen = [only] if only else ["global", "gift_nifty", "option_chain"]
     http = UrllibTransport(max_body_bytes=cfg.collect.max_body_bytes)
     for name in chosen:
         if name == "global":
@@ -444,7 +445,7 @@ def main(args: list[str], *, notifier=None) -> int:
     only, flags, i = None, set(), 0
     while i < len(args):
         a = args[i]
-        if a == "--only" and i + 1 < len(args) and args[i + 1] in ONLY and only is None:
+        if a == "--only" and i + 1 < len(args) and args[i + 1] in ONLY + ONLY_EXTRA and only is None:
             only, i = args[i + 1], i + 2
         elif a in ("--dry-run", "--headless") and a not in flags:
             flags.add(a)
