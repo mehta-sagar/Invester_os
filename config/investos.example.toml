@@ -179,6 +179,14 @@ max_body_bytes = 536870912
 # mode = "real_browser"
 # daily_cap = 9000
 
+# S1-T16: official delisted lists (`investos collect delisted`), real Chrome like the backfill. One request per source.
+# [collect.access.bse_delisted]
+# mode = "real_browser"
+# daily_cap = 20
+# [collect.access.nse_delisting_orders]
+# mode = "real_browser"
+# daily_cap = 20
+
 [duckdb]
 # resource caps applied by open_db on every connection (16 GB Mac: leave room for the browser and Python workers;
 # with two DuckDB processes at once use 3GB each). Heavy queries spill to temp_directory instead of swapping.
