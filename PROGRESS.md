@@ -19,3 +19,4 @@ Next task: first live RSS poll on the Mac (`investos collect rss --once`) and la
 - 2026-12-05 S1-T11 merged: government data collectors (AMFI NAV history 2006+ about 7k requests, daily NAVAll, NSDL FPI, RBI rates, SEBI orders), honest GET; installed via ops/install_gov_job.command with a smoke test. Root 3012.
 - 2026-12-05 S1-T10 merged: BSE backfill group, parallel to NSE (own launchd 18:07). Announcements about 40-60k requests, bhavcopy about 2.8k. Non-root 3085.
 - 2026-12-05 S1-T12 merged: mutual-fund portfolio files for 4 AMCs (SBI 2023+, Nippon 2012+, HDFC and Mirae latest month) and the AMFI monthly note 2018+. No consolidated source exists (58 AMC pages). About 480 files first, then about 170 a month.
+- 2026-12-05 S1-T13 merged: NSE F&O bhavcopy, participant OI, ban list and identity snapshots (20 NSE endpoints). About 10,800 history requests, about 2 nights.
