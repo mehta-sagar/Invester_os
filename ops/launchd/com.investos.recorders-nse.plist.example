@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Example only; ops/install_recorders.command writes the real one. NSE daily snapshots (FII/DII, ASM, GSM; holidays and lot sizes once a week), Monday to Friday 18:25 IST: after the 16:30 close and ten minutes before the option chain job, which shares the same Chrome profile and the NSE limiter. About 5 requests, so it ends well before 18:35.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.investos.recorders-nse</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/example/invester_os/.venv/bin/investos</string>
+    <string>collect</string>
+    <string>recorders</string>
+    <string>--only</string>
+    <string>nse_snapshots</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/example/invester_os</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>INVESTOS_ROOT</key>
+    <string>/Users/example/invester_os</string>
+    <key>INVESTOS_CONFIG</key>
+    <string>/Users/example/invester_os/config/investos.toml</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>25</integer><key>Weekday</key><integer>1</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>25</integer><key>Weekday</key><integer>2</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>25</integer><key>Weekday</key><integer>3</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>25</integer><key>Weekday</key><integer>4</integer></dict>
+    <dict><key>Hour</key><integer>18</integer><key>Minute</key><integer>25</integer><key>Weekday</key><integer>5</integer></dict>
+  </array>
+  <key>StandardOutPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/recorders-nse.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/recorders-nse.err.log</string>
+</dict>
+</plist>

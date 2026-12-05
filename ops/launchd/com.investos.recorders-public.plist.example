@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Example only; ops/install_recorders.command writes the real one. CCIL yields, FBIL rates and IMD rainfall, honest GET, every day 19:10 IST (CCIL and FBIL are skipped on Saturday and Sunday by the command).
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.investos.recorders-public</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Users/example/invester_os/.venv/bin/investos</string>
+    <string>collect</string>
+    <string>recorders</string>
+    <string>--only</string>
+    <string>india_public</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/example/invester_os</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>INVESTOS_ROOT</key>
+    <string>/Users/example/invester_os</string>
+    <key>INVESTOS_CONFIG</key>
+    <string>/Users/example/invester_os/config/investos.toml</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict><key>Hour</key><integer>19</integer><key>Minute</key><integer>10</integer></dict>
+  <key>StandardOutPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/recorders-public.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/example/invester_os/data/ledger/.state/recorders-public.err.log</string>
+</dict>
+</plist>
