@@ -28,7 +28,7 @@ from investos.acquire.base import Outcome, RunRange, TransportError
 from investos.acquire.browser import AnchorResult, BrowserSession, PlaywrightDriver, RealBrowserTransport
 from investos.acquire.manifest import ManifestError
 from investos.backfill.collector import NOT_JSON, make_collector_class, rows_of, window_rows
-from investos.backfill.endpoints import (COM_ORIGIN, NSE_HOSTS, Endpoint, EndpointTableError, anchor_full,
+from investos.backfill.endpoints import (ARCHIVE_HOST, COM_ORIGIN, NSE_HOSTS, Endpoint, EndpointTableError, anchor_full,
                                          load_endpoints, load_symbols, symbols_path, table_path)
 from investos.backfill.ledger import DONE_EVENTS, LedgerError, WindowKey, WindowLedger
 from investos.backfill.planner import effective_cap, plan_windows, split, write_plan
@@ -177,7 +177,7 @@ class BackfillTransport(RealBrowserTransport):
         self.api_origin = api_origin
         aliases = {COM_ORIGIN: api_origin} if api_origin != COM_ORIGIN else {}
         super().__init__(cfg, driver=_GatedDriver(driver if driver is not None else PlaywrightDriver(), self.gate),
-                         allowed_hosts=frozenset(NSE_HOSTS), origin_aliases=aliases,
+                         allowed_hosts=frozenset(NSE_HOSTS | {ARCHIVE_HOST}), origin_aliases=aliases,
                          profile_name=cfg.backfill.profile_name, **kw)
 
     def pace(self, url: str) -> None:
@@ -733,7 +733,7 @@ class _Run:
             for ep in ordered(eps):
                 probe = load_probe(self.cfg, ep)
                 why = unusable_reason(probe, now) if ep.requestable else "refused: no api_path (endpoint not identified)"
-                halted = AccessState(self.cfg, ep.source, clock=self.clock).status(sorted(NSE_HOSTS)[0]).halted \
+                halted = AccessState(self.cfg, ep.source, clock=self.clock).status(ARCHIVE_HOST if ep.is_file else sorted(NSE_HOSTS)[0]).halted \
                     if not why else False
                 if why or halted:
                     self.res.per_endpoint[ep.endpoint_id] = {"status": "halted" if halted else "refused",

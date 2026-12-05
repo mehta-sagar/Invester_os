@@ -736,6 +736,11 @@ def probe_endpoint(ep: Endpoint, browser, *, clock: Callable[[], datetime], now_
                    max_requests: int = MAX_REQUESTS_PER_ENDPOINT) -> ProbeResult:
     """Measure one endpoint (R4). ``browser`` is the transport; ``report`` receives the human report lines.
     A block raises ``ProbeBlocked`` after ``on_block`` ran; the byte budget and window stops (BaseException) pass through."""
+    if ep.is_file:                                          # S1-T9: archive file endpoint
+        from investos.backfill.archives import probe_file
+        return probe_file(ep, browser, clock=clock, now_ist=now_ist, store=store, report=report,
+                          hostname=hostname or socket.gethostname, on_block=on_block, run_id=run_id,
+                          max_requests=max_requests)
     p = _Probe(ep, browser, clock=clock, now_ist=now_ist, store=store, report=report, symbols=symbols,
                hostname=hostname or socket.gethostname, on_block=on_block, run_id=run_id, max_requests=max_requests)
     try:

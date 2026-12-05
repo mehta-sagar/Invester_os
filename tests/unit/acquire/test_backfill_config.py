@@ -82,13 +82,17 @@ def test_C1_browser_hosts_constant_and_rss_routing_are_unchanged():
 def test_C1_make_transport_allows_both_www_hosts_and_refuses_nsearchives(tmp_path):
     e = BfEnv(tmp_path)
     t = e.tr()
-    with pytest.raises(ValueError):
-        t.fetch("https://nsearchives.nseindia.com/content/RSS/Circulars.xml")
+    # S1-T9: nsearchives is now an allowed backfill host (archive file endpoints); other hosts stay refused
     with pytest.raises(ValueError):
         t.fetch("https://www.example.org/api/x")
     r = t.fetch(IN + "/api/announcements?from_date=01-11-2026&to_date=01-11-2026")
     assert r.status == 200
     assert len(e.driver.launches) == 1
+    from investos.acquire.base import TransportError
+    try:                                                   # passes the host guard; the fake site itself has no such page
+        t.fetch("https://nsearchives.nseindia.com/content/RSS/Circulars.xml")
+    except TransportError as err:
+        assert "fake site has no endpoint" in str(err)
 
 
 def test_C2_rss_collector_routing_never_reaches_the_new_hosts():

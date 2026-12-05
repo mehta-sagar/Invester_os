@@ -19,7 +19,7 @@ def err(path):
 # ------------------------------------------------------------------ A1 the shipped table
 def test_A1_shipped_table_has_the_catalogue_endpoints_and_the_two_era_rows_all_to_probe():
     eps = load(SHIPPED_TABLE)                                   # S1-T8F F1g: eight catalogue rows + pit_gg + results_integrated
-    assert sorted(eps) == sorted(IDS + ["pit_gg", "results_integrated"])
+    assert sorted(eps) == sorted(IDS + ["pit_gg", "results_integrated", "bhav_legacy", "bhav_udiff", "mto"])  # + S1-T9 archives
     assert all(e.status == "to_probe" for e in eps.values())
     assert all(e.known_at_rule.strip() for e in eps.values())
 
@@ -34,8 +34,9 @@ def test_A1_shipped_table_paths_are_on_the_pages_own_origin_with_known_hosts_onl
     for e in load(SHIPPED_TABLE).values():
         assert (e.api_path == "" and e.status in ("to_probe", "disabled")) or e.api_path.startswith("/")
         assert "://" not in e.api_path
-        assert e.page_url.startswith("/") or e.page_url.startswith("https://www.nseindia.com/")
-        assert e.anchor_url.startswith("/") or e.anchor_url.startswith("https://www.nseindia.com/")
+        ok = ("/", "https://www.nseindia.com/", "https://nsearchives.nseindia.com/")   # S1-T9: archive rows anchor on nsearchives
+        assert e.page_url.startswith(ok)
+        assert e.anchor_url.startswith(ok)
         assert "robots.txt" not in e.anchor_url
 
 

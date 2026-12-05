@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 __all__ = ["Endpoint", "EndpointTableError", "load_endpoints", "load_symbols", "table_path", "symbols_path", "COLUMNS",
-           "STATUSES", "MIN_START", "COM_ORIGIN", "NSE_HOSTS", "parse_day", "has_time", "fmt_date", "build_url", "anchor_full"]
+           "STATUSES", "MIN_START", "COM_ORIGIN", "NSE_HOSTS", "ARCHIVE_ORIGIN", "ARCHIVE_HOST", "parse_day", "has_time", "fmt_date", "build_url", "anchor_full"]
 
 COLUMNS = ("endpoint_id", "page_url", "anchor_url", "api_path", "params", "date_format", "to_inclusive",
            "max_window_days", "row_cap", "rows_path", "date_field", "start_date", "end_date", "time_of_day", "known_at_rule",
@@ -19,9 +19,11 @@ COLUMNS = ("endpoint_id", "page_url", "anchor_url", "api_path", "params", "date_
 STATUSES = ("to_probe", "probed", "confirmed", "needs_review", "disabled")
 COM_ORIGIN = "https://www.nseindia.com"
 NSE_HOSTS = frozenset({"www.nseindia.com", "www.nseindia.in"})
+ARCHIVE_HOST = "nsearchives.nseindia.com"          # S1-T9: the archive file host (same-origin, anchor on the RSS page)
+ARCHIVE_ORIGIN = "https://" + ARCHIVE_HOST
 _ID_RE = re.compile(r"[a-z][a-z0-9_]{0,30}", re.ASCII)
 _PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
-_PLACEHOLDERS = frozenset({"from", "to", "symbol"})
+_PLACEHOLDERS = frozenset({"from", "to", "symbol", "yyyy", "mm", "dd", "mon"})      # yyyy mm dd mon: S1-T9 file endpoints
 # G9: opt-in pagination. `{page:<total path>}` in api_path, the total path a dotted key path in the response object.
 _PAGE_ANY_RE = re.compile(r"\{page(?::[^{}]*)?\}")
 _PAGE_RE = re.compile(r"\{page:([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}")
@@ -62,6 +64,11 @@ class Endpoint:
     @property
     def source(self) -> str:
         return "backfill_" + self.endpoint_id
+
+    @property
+    def is_file(self) -> bool:
+        """S1-T9: an archive FILE endpoint (one weekday per window, no JSON rows): rows_path is `@zip_csv` or `@mto_dat`."""
+        return self.rows_path.startswith("@")
 
     @property
     def total_path(self) -> str | None:
@@ -124,10 +131,10 @@ def _check_path(value: str, where: str, *, anchor: bool) -> None:
         if "://" in value or "\\" in value:
             raise EndpointTableError(f"{where}: must be a path without a scheme or host")
         return
-    if anchor and value.startswith(COM_ORIGIN + "/"):
+    if anchor and value.startswith((COM_ORIGIN + "/", ARCHIVE_ORIGIN + "/")):
         return
     raise EndpointTableError(f"{where}: must start with '/' (a path on the page's own origin)"
-                             + (" or be an https://www.nseindia.com/ page" if anchor else ""))
+                             + (" or be an https://www.nseindia.com/ or https://nsearchives.nseindia.com/ page" if anchor else ""))
 
 
 def _parse_row(cells: list[str], line: int, today: date | None) -> Endpoint:
@@ -220,6 +227,7 @@ def load_symbols(path: Path) -> list[str]:
 
 
 # --------------------------------------------------------------------------- value helpers
+_MON_UP = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 _MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov",
                                        "dec"), 1)}
 _DAY_PATTERNS = (
@@ -263,6 +271,10 @@ def build_url(ep: Endpoint, origin: str, start: date, end: date, *, to_inclusive
     ``page`` fills the `{page:<total path>}` placeholder of a paginated row (G9)."""
     fmt = date_format or ep.date_format
     to = end if to_inclusive is not False else end + timedelta(days=1)
+    if ep.is_file:                                          # S1-T9: the day placeholders of an archive file URL
+        path = (ep.api_path.replace("{yyyy}", f"{start.year:04d}").replace("{mm}", f"{start.month:02d}")
+                .replace("{dd}", f"{start.day:02d}").replace("{mon}", _MON_UP[start.month - 1]))
+        return origin.rstrip("/") + path
     path = ep.api_path.replace("{from}", fmt_date(start, fmt)).replace("{to}", fmt_date(to, fmt))
     path = _PAGE_RE.sub(str(int(page)), path)
     if symbol is not None:
