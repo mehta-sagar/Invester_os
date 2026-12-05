@@ -16,6 +16,7 @@
     <string>collect</string>
     <string>delisted</string>
     <string>--refresh</string>
+    <string>--outside-window</string>
   </array>
   <key>WorkingDirectory</key>
   <string>/Users/example/invester_os</string>
@@ -27,7 +28,7 @@
     <string>/Users/example/invester_os/config/investos.toml</string>
   </dict>
   <key>StartCalendarInterval</key>
-  <dict><key>Weekday</key><integer>6</integer><key>Hour</key><integer>18</integer><key>Minute</key><integer>20</integer></dict>
+  <dict><key>Weekday</key><integer>6</integer><key>Hour</key><integer>17</integer><key>Minute</key><integer>20</integer></dict>
   <key>StandardOutPath</key>
   <string>/Users/example/invester_os/data/ledger/.state/delisted.out.log</string>
   <key>StandardErrorPath</key>

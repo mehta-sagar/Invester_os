@@ -21,3 +21,4 @@ Next task: first live RSS poll on the Mac (`investos collect rss --once`) and la
 - 2026-12-05 S1-T12 merged: mutual-fund portfolio files for 4 AMCs (SBI 2023+, Nippon 2012+, HDFC and Mirae latest month) and the AMFI monthly note 2018+. No consolidated source exists (58 AMC pages). About 480 files first, then about 170 a month.
 - 2026-12-05 S1-T13 merged: NSE F&O bhavcopy, participant OI, ban list and identity snapshots (20 NSE endpoints). About 10,800 history requests, about 2 nights.
 - 2026-12-05 S1-T14 merged: day-one recorders (option chain, GIFT Nifty, FRED). Non-root 3220. Install via ops/install_recorders.command.
+- 2026-12-05 S1-T16 merged: official delisted lists (BSE 25,282 rows from Oct 2013 incl. about 1,700 equity delistings; NSE orders page). Weekly job Saturday 17:20 (moved from 18:20: the night jobs hold the Chrome profiles).
