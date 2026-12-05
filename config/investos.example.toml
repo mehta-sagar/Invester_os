@@ -107,6 +107,27 @@ max_body_bytes = 536870912
 # [collect.access.backfill_mto]
 # mode = "real_browser"
 # daily_cap = 9000
+# [collect.access.backfill_fo_bhav_legacy]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_fo_bhav_udiff]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_fo_part_oi]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_fo_secban]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_equity_list]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_symbolchange]
+# mode = "real_browser"
+# daily_cap = 9000
+# [collect.access.backfill_namechange]
+# mode = "real_browser"
+# daily_cap = 9000
 # [collect.access.backfill_probe]
 # mode = "real_browser"
 # daily_cap = 9000
