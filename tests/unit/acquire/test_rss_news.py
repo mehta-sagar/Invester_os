@@ -41,11 +41,14 @@ def test_news_table_loads_with_the_standard_loader_and_has_the_named_feeds():
     assert sum("moneycontrol.com" in f.url for f in feeds) == 2
 
 
-def test_economic_times_rows_are_off_unconfirmed_and_marked_personal_use():
-    et = [r for r in rows() if "economictimes" in r["url"]]
-    assert len(et) == 3
-    for r in et:
-        assert r["enabled"] == "no" and r["status"] == "to_confirm"
+def test_economic_times_rows_are_on_with_sagar_confirmed_urls_and_marked_personal_use():
+    # 5 Dec 21:30 IST: Sagar read the three URLs from ET rss.cms in his Chrome.
+    et = {r["feed_id"]: r for r in rows() if "economictimes" in r["url"]}
+    assert et["et_markets"]["url"] == "https://economictimes.indiatimes.com/market-data/rssfeeds/110737294.cms"
+    assert et["et_top_stories"]["url"] == "https://economictimes.indiatimes.com/rssfeedstopstories.cms"
+    assert et["et_industry"]["url"] == "https://economictimes.indiatimes.com/industry/rssfeeds/13352306.cms"
+    for r in et.values():
+        assert r["enabled"] == "yes" and r["status"] == "confirmed"
         assert "personal use only, no redistribution" in r["note"]
 
 
