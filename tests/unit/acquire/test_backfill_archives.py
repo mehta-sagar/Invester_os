@@ -255,7 +255,8 @@ def test_block_statuses_stop_the_run_and_are_not_empty_days(tmp_path, status):
     res = e.run()
     assert res.status == "blocked"
     assert e.events("mto", "empty") == [] and len(e.events("mto", "blocked")) == 1
-    assert e.driver.n_fetch == 4                                          # 19, 20, 23, 24 and nothing after
+    # 19, 20, 23, 24 and nothing after; a 401/403 gets the one F10/D3 anchor refresh + retry first (Orchestrator fix 5 Dec)
+    assert e.driver.n_fetch == (5 if status in (401, 403) else 4)
     assert e.host_events("nsearchives.nseindia.com")                      # the access state recorded the block
 
 
